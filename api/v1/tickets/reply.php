@@ -13,6 +13,9 @@
  *   reply (required) - the reply/note text
  *   reply_type (optional) - "Public" (default) or "Internal"
  *   notify (optional) - 1 (default) to also email the contact on a Public reply, 0 to skip
+ *   time_worked (optional) - time spent, as HH:MM:SS (hours may exceed 24), recorded on
+ *       the reply exactly like the time field in the agent UI. Anything else is recorded
+ *       as no time rather than rejected.
  */
 
 require_once '../validate_api_key.php';
@@ -25,6 +28,12 @@ $ticket_id = intval($_POST['ticket_id'] ?? 0);
 $reply = isset($_POST['reply']) ? mysqli_real_escape_string($mysqli, $_POST['reply']) : '';
 $reply_type = (isset($_POST['reply_type']) && strtolower($_POST['reply_type']) === 'internal') ? 'Internal' : 'Public';
 $notify = isset($_POST['notify']) ? intval($_POST['notify']) : 1;
+
+// ticket_reply_time_worked is a MySQL TIME, which runs to 838:59:59
+$time_worked = '00:00:00';
+if (isset($_POST['time_worked']) && preg_match('/^(\d{1,3}):([0-5]\d):([0-5]\d)$/', $_POST['time_worked'], $time_parts) && intval($time_parts[1]) <= 838) {
+    $time_worked = sprintf('%02d:%s:%s', intval($time_parts[1]), $time_parts[2], $time_parts[3]);
+}
 
 $update_count = false;
 
@@ -51,7 +60,7 @@ if (!empty($ticket_id) && $reply !== '') {
         $contact_email = escapeSql($ticket_row['contact_email']);
         $url_key = escapeSql($ticket_row['ticket_url_key']);
 
-        $insert_sql = mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$reply', ticket_reply_type = '$reply_type', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
+        $insert_sql = mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$reply', ticket_reply_type = '$reply_type', ticket_reply_time_worked = '$time_worked', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
 
         if ($insert_sql) {
             $update_count = 1;

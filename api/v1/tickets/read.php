@@ -20,7 +20,9 @@ if (isset($_GET['ticket_id'])) {
 } else {
     // All tickets (by client ID if given, or all in general if key permits)
     // Optional filters: ticket_status_name (e.g. a custom status like "Waiting
-    // Customer Response"), ticket_assigned_to (e.g. 0 to find unassigned tickets)
+    // Customer Response"), ticket_assigned_to (e.g. 0 to find unassigned tickets),
+    // ticket_asset_id (every ticket about one asset - what an RMM shows on a
+    // device's page) and ticket_open=1 (only tickets not yet closed)
     $where = ["1=1 " . apiClientScopeSql('ticket_client_id'), "ticket_archived_at IS NULL"];
 
     if (isset($_GET['ticket_status_name'])) {
@@ -31,6 +33,15 @@ if (isset($_GET['ticket_id'])) {
     if (isset($_GET['ticket_assigned_to'])) {
         $assigned_to = intval($_GET['ticket_assigned_to']);
         $where[] = "ticket_assigned_to = $assigned_to";
+    }
+
+    if (isset($_GET['ticket_asset_id'])) {
+        $asset_id = intval($_GET['ticket_asset_id']);
+        $where[] = "ticket_asset_id = $asset_id";
+    }
+
+    if (isset($_GET['ticket_open']) && intval($_GET['ticket_open']) === 1) {
+        $where[] = "ticket_closed_at IS NULL";
     }
 
     $where_sql = implode(' AND ', $where);

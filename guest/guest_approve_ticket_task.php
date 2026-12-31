@@ -7,11 +7,11 @@ require_once "../libs/htmlpurifier/HTMLPurifier.standalone.php";
 
 $purifier_config = HTMLPurifier_Config::createDefault();
 $purifier_config->set('Cache.DefinitionImpl', null); // Disable cache by setting a non-existent directory or an invalid one
-$purifier_config->set('URI.AllowedSchemes', ['data' => true, 'src' => true, 'http' => true, 'https' => true]);
+$purifier_config->set('URI.AllowedSchemes', purifierUriSchemes());
 $purifier = new HTMLPurifier($purifier_config);
 
 if (!isset($_GET['task_approval_id'], $_GET['url_key'])) {
-    echo "<br><h2>Oops, something went wrong! Please raise a ticket if you believe this is an error.</h2>";
+    echo guestDeadEndHtml('fa-tasks', "This approval link isn't working", "It may have been mistyped, or the task is no longer waiting for approval. Ask whoever sent it for a new link.");
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/footer.php';
     exit();
 }
@@ -38,7 +38,7 @@ $approval_id = intval($_GET['task_approval_id']);
 $url_key = escapeSql($_GET['url_key']);
 
 $task_row = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT approval_status, task_id, task_name, ticket_details,
+    "SELECT approval_status, task_id, task_name, ticket_id, ticket_details,
         ticket_number, ticket_prefix, ticket_priority, ticket_status_name, ticket_subject FROM task_approvals
         LEFT JOIN tasks ON approval_task_id = task_id
         LEFT JOIN tickets on task_ticket_id = ticket_id
@@ -49,7 +49,7 @@ $task_row = mysqli_fetch_assoc(mysqli_query($mysqli,
 
 if (!$task_row) {
     // Invalid
-    echo "<br><h2>Oops, something went wrong! Please raise a ticket if you believe this is an error.</h2>";
+    echo guestDeadEndHtml('fa-tasks', "This approval link isn't working", "It may have been mistyped, or the task is no longer waiting for approval. Ask whoever sent it for a new link.");
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/footer.php';
     exit();
 }
@@ -64,7 +64,8 @@ $ticket_number = intval($task_row['ticket_number']);
 $ticket_status = escapeHtml($task_row['ticket_status_name']);
 $ticket_priority = escapeHtml($task_row['ticket_priority']);
 $ticket_subject = escapeHtml($task_row['ticket_subject']);
-$ticket_details = $purifier->purify($task_row['ticket_details']);
+// Its pictures in it - this page gives no way to the ticket's own (functions/ticket_pictures.php)
+$ticket_details = $purifier->purify(ticketPicturesAsData($task_row['ticket_details'], intval($task_row['ticket_id'])));
 
 // Same priority colours the agent ticket list uses, so a ticket reads the same
 // to the client as it does to the tech looking at it
@@ -94,13 +95,13 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
         <div class="card-body text-center py-4">
 
             <?php if ($approval_status == 'pending') { ?>
-                <p class="text-muted mb-2">You have been asked to approve the following task</p>
+                <p class="text-body-secondary mb-2">You have been asked to approve the following task</p>
             <?php } ?>
 
             <h4 class="mb-3"><?= ucfirst($task_name) ?></h4>
 
-            <p class="text-muted mb-4">
-                Ticket <span class="text-bold"><?= $ticket_prefix, $ticket_number ?></span> &mdash; <?= $ticket_subject ?>
+            <p class="text-body-secondary mb-4">
+                Ticket <span class="fw-bold"><?= $ticket_prefix, $ticket_number ?></span> &mdash; <?= $ticket_subject ?>
             </p>
 
             <?php if ($approval_status == 'pending') { ?>
@@ -111,12 +112,12 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
                     <a href="<?= $approve_link ?>" class="btn btn-success btn-lg confirm-link"
                        data-confirm-title="Approve this task?"
                        data-confirm-text="<?= ucfirst($task_name) ?>"
-                       data-confirm-button="Yes, approve">
-                        <i class="fas fa-fw fa-check me-2"></i>Approve task
+                       data-confirm-button="Yes, Approve">
+                        <i class="fas fa-fw fa-check me-2"></i>Approve Task
                     </a>
                 </div>
 
-                <small class="text-muted d-block mt-3">Not expecting this? Get in touch using the details below.</small>
+                <small class="text-body-secondary d-block mt-3">Not expecting this? Get in touch using the details below.</small>
 
             <?php } elseif ($approval_status == 'approved') { ?>
 
@@ -124,13 +125,13 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
                          is the confirmation screen for every successful approval -
                          not just an already-done state */ ?>
                 <div class="alert alert-success d-inline-block mb-0">
-                    <i class="fas fa-fw fa-check-circle me-2"></i><span class="text-bold">Approved</span> &mdash; nothing further is needed.
+                    <i class="fas fa-fw fa-check-circle me-2"></i><span class="fw-bold">Approved</span> &mdash; nothing further is needed.
                 </div>
 
             <?php } else { ?>
 
                 <div class="alert alert-danger d-inline-block mb-0">
-                    <i class="fas fa-fw fa-times-circle me-2"></i><span class="text-bold">Declined</span> &mdash; this task was not approved.
+                    <i class="fas fa-fw fa-times-circle me-2"></i><span class="fw-bold">Declined</span> &mdash; this task was not approved.
                 </div>
 
             <?php } ?>
@@ -140,7 +141,7 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
 
     <div class="card">
         <div class="card-header">
-            <h5 class="card-title mt-2">Ticket details</h5>
+            <h5 class="card-title">Ticket details</h5>
             <div class="card-tools">
                 <span class="p-2 badge rounded-pill text-bg-secondary"><?= $ticket_status ?></span>
                 <span class="p-2 badge rounded-pill text-bg-<?= $ticket_priority_color ?>"><?= $ticket_priority ?></span>
@@ -152,7 +153,7 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
         </div>
     </div>
 
-    <p class="text-center text-muted my-3">
+    <p class="text-center text-body-secondary my-3">
         <i class="fas fa-phone fa-fw me-2"></i><?= $company_phone ?>
         <span class="mx-2">|</span>
         <i class="fas fa-globe fa-fw me-2"></i><?= $company_website ?>
@@ -160,7 +161,7 @@ $approve_link = "guest_post.php?approve_ticket_task=$task_id&approval_id=$approv
 
     <?php /* prettyContent above is inert without this - it is what constrains a
              pasted screenshot to the column and styles tables in the ticket body */ ?>
-    <script src="/js/pretty_content.js"></script>
+    <script src="<?= staticFileUrl('/js/pretty_content.js') ?>"></script>
 
 <?php
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/footer.php';

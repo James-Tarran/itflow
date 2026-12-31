@@ -10,7 +10,7 @@ if (isset($_GET['ticket_id'])) {
     $id = intval($_GET['ticket_id']);
     $sql = mysqli_query(
         $mysqli,
-        "SELECT tickets.*, ticket_statuses.ticket_status_name, contacts.contact_name, contacts.contact_email
+        "SELECT tickets.*, ticket_statuses.*, contacts.contact_name, contacts.contact_email
         FROM tickets
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
         LEFT JOIN contacts ON ticket_contact_id = contact_id
@@ -35,7 +35,7 @@ if (isset($_GET['ticket_id'])) {
 
     $where_sql = implode(' AND ', $where);
 
-    $sql = mysqli_query($mysqli, "SELECT tickets.*, ticket_statuses.ticket_status_name, contacts.contact_name, contacts.contact_email
+    $sql = mysqli_query($mysqli, "SELECT tickets.*, ticket_statuses.*, contacts.contact_name, contacts.contact_email
         FROM tickets
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
         LEFT JOIN contacts ON ticket_contact_id = contact_id
@@ -44,4 +44,7 @@ if (isset($_GET['ticket_id'])) {
 }
 
 // Output
+$api_tag_entity = 'ticket'; // each one's tags
+$api_ticket_ccs = true; // and its CCs
+$api_links = ticketPeopleReady() ? [['ticket', 'contact', 'ticket_people']] : []; // and the people it's about, as contact ids
 require_once "../read_output.php";

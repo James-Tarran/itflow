@@ -1,99 +1,31 @@
 <?php
 
-// Variable assignment from POST (or: blank/from DB if updating)
+// The license's fields from POST as softwareFormSet() takes them - on an update,
+// what isn't sent stays as the license has it ($software_row)
 
-if (isset($_POST['software_name'])) {
-    $name = escapeSql($_POST['software_name']);
-} elseif ($software_row) {
-    $name = mysqli_real_escape_string($mysqli, $software_row['software_name']);
-} else {
-    $name = '';
-}
+$software_row = $software_row ?? null;
 
-if (isset($_POST['software_description'])) {
-    $description = escapeSql($_POST['software_description']);
-} elseif ($software_row) {
-    $description = mysqli_real_escape_string($mysqli, $software_row['software_description']);
-} else {
-    $description = '';
-}
+$software_fields = [
+    'software_name' => 'name',
+    'software_version' => 'version',
+    'software_description' => 'description',
+    'software_type' => 'type',
+    'software_license_type' => 'license_type',
+    'software_key' => 'key',
+    'software_seats' => 'seats',
+    'software_purchase_reference' => 'purchase_reference',
+    'software_purchase' => 'purchase',
+    'software_expire' => 'expire',
+    'software_notes' => 'notes',
+    'software_favorite' => 'favorite',
+    'software_vendor_id' => 'vendor',
+];
 
-if (isset($_POST['software_version'])) {
-    $version = escapeSql($_POST['software_version']);
-} elseif ($software_row) {
-    $version = mysqli_real_escape_string($mysqli, $software_row['software_version']);
-} else {
-    $version = '';
-}
-
-if (isset($_POST['software_type'])) {
-    $type = escapeSql($_POST['software_type']);
-} elseif ($software_row) {
-    $type = mysqli_real_escape_string($mysqli, $software_row['software_type']);
-} else {
-    $type = '';
-}
-
-if (isset($_POST['software_license_type'])) {
-    $license_type = escapeSql($_POST['software_license_type']);
-} elseif ($software_row) {
-    $license_type = mysqli_real_escape_string($mysqli, $software_row['software_license_type']);
-} else {
-    $license_type = '';
-}
-
-if (isset($_POST['software_key'])) {
-    $key = escapeSql($_POST['software_key']);
-} elseif ($software_row) {
-    $key = mysqli_real_escape_string($mysqli, $software_row['software_key']);
-} else {
-    $key = '';
-}
-
-if (isset($_POST['software_seats'])) {
-    $seats = intval($_POST['software_seats']);
-} elseif ($software_row) {
-    $seats = intval($software_row['software_seats']);
-} else {
-    $seats = 0;
-}
-
-if (isset($_POST['software_purchase_reference'])) {
-    $purchase_reference = escapeSql($_POST['software_purchase_reference']);
-} elseif ($software_row) {
-    $purchase_reference = mysqli_real_escape_string($mysqli, $software_row['software_purchase_reference']);
-} else {
-    $purchase_reference = '';
-}
-
-if (isset($_POST['software_purchase'])) {
-    $purchase = escapeSql($_POST['software_purchase']);
-} elseif ($software_row) {
-    $purchase = $software_row['software_purchase'];
-} else {
-    $purchase = '';
-}
-
-if (isset($_POST['software_expire'])) {
-    $expire = escapeSql($_POST['software_expire']);
-} elseif ($software_row) {
-    $expire = $software_row['software_expire'];
-} else {
-    $expire = '';
-}
-
-if (isset($_POST['software_notes'])) {
-    $notes = escapeSql($_POST['software_notes']);
-} elseif ($software_row) {
-    $notes = mysqli_real_escape_string($mysqli, $software_row['software_notes']);
-} else {
-    $notes = '';
-}
-
-if (isset($_POST['software_vendor_id'])) {
-    $vendor_id = intval($_POST['software_vendor_id']);
-} elseif ($software_row) {
-    $vendor_id = intval($software_row['software_vendor_id']);
-} else {
-    $vendor_id = 0;
+$software_post = [];
+foreach ($software_fields as $api_field => $key) {
+    if (array_key_exists($api_field, $_POST)) {
+        $software_post[$key] = is_scalar($_POST[$api_field]) ? (string) $_POST[$api_field] : '';
+    } elseif ($software_row) {
+        $software_post[$key] = (string) ($software_row[$api_field] ?? '');
+    }
 }

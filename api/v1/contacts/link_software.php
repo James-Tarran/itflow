@@ -31,7 +31,7 @@ if (!empty($contact_id) && !empty($software_id)) {
 
     // Both records must belong to the same client, and (for a client-restricted key) to the key's client
     if ($software_row && $contact_row && $software_client_id === $contact_client_id
-        && ($client_id == 0 || $software_client_id == $client_id)) {
+        && ($client_id == 0 || $software_client_id == $client_id) && apiUserCanAccessClient($software_client_id)) {
 
         $software_name = escapeSql($software_row['software_name']);
         $contact_name = escapeSql($contact_row['contact_name']);

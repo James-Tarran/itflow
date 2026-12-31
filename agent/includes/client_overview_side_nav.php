@@ -10,7 +10,7 @@ $num_locations = $row['num'];
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('asset_id') AS num FROM assets LEFT JOIN clients ON asset_client_id = client_id WHERE asset_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('asset_client_id') . ""));
 $num_assets = $row['num'];
 
-$row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('service_id') AS num FROM services LEFT JOIN clients ON service_client_id = client_id WHERE client_archived_at IS NULL " . clientScopeSql('service_client_id') . ""));
+$row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('service_id') AS num FROM services LEFT JOIN clients ON service_client_id = client_id WHERE client_archived_at IS NULL AND service_archived_at IS NULL " . clientScopeSql('service_client_id') . ""));
 $num_services = $row['num'];
 
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('credential_id') AS num FROM credentials LEFT JOIN clients ON credential_client_id = client_id WHERE credential_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('credential_client_id') . ""));
@@ -18,6 +18,9 @@ $num_credentials = $row['num'];
 
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('network_id') AS num FROM networks LEFT JOIN clients ON network_client_id = client_id WHERE network_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('network_client_id') . ""));
 $num_networks = $row['num'];
+
+$row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('rack_id') AS num FROM racks LEFT JOIN clients ON rack_client_id = client_id WHERE rack_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('rack_client_id') . ""));
+$num_racks = $row['num'];
 
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('domain_id') AS num FROM domains LEFT JOIN clients ON domain_client_id = client_id WHERE domain_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('domain_client_id') . ""));
 $num_domains = $row['num'];
@@ -28,6 +31,7 @@ $num_certificates = $row['num'];
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('software_id') AS num FROM software LEFT JOIN clients ON software_client_id = client_id WHERE software_archived_at IS NULL AND client_archived_at IS NULL " . clientScopeSql('software_client_id') . ""));
 $num_software = $row['num'];
 
+
 ?>
 
 <!-- Main Sidebar Container -->
@@ -36,7 +40,7 @@ $num_software = $row['num'];
     <div class="sidebar-brand">
         <a class="brand-link" href="clients.php">
             <i class="fas fa-arrow-left me-2"></i>
-            <span class="brand-text h6 mb-0">Back | <strong>All Client Docs</strong></span>
+            <span class="brand-text h6 mb-0">Back | <strong>Across Clients</strong></span>
         </a>
     </div>
 
@@ -56,7 +60,7 @@ $num_software = $row['num'];
                                 Contacts
                                 <?php
                                 if ($num_contacts > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_contacts ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_contacts)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
@@ -68,22 +72,24 @@ $num_software = $row['num'];
                                 Locations
                                 <?php
                                 if ($num_locations > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_locations ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_locations)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
                     </li>
 
+                    <?php if ($config_module_enable_itdoc == 1) { // IT documentation, as each client's menu shows it ?>
                     <li class="nav-header mt-3">INFRASTRUCTURE</li>
 
                     <li class="nav-item">
-                        <a href="assets.php" class="nav-link <?php if (basename($_SERVER["PHP_SELF"]) == "assets.php") { echo "active"; } ?>">
+                        <?php // Racks is a tab of Assets (agentNavGroups()) ?>
+                        <a href="assets.php" class="nav-link <?= agentNavGroupActive('assets', false) ? 'active' : '' ?>">
                             <i class="nav-icon fas fa-desktop"></i>
                             <p>
                                 Assets
                                 <?php
                                 if ($num_assets > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_assets ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_assets)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
@@ -96,7 +102,7 @@ $num_software = $row['num'];
                                 Networks
                                 <?php
                                 if ($num_networks > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_networks ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_networks)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
@@ -104,6 +110,7 @@ $num_software = $row['num'];
 
                     <li class="nav-header mt-3">WEB & SECURITY</li>
 
+                    <?php if (lookupUserPermission("module_credential") >= 1) { ?>
                     <li class="nav-item">
                         <a href="credentials.php" class="nav-link <?php if (basename($_SERVER["PHP_SELF"]) == "credentials.php") { echo "active"; } ?>">
                             <i class="nav-icon fas fa-key"></i>
@@ -111,37 +118,36 @@ $num_software = $row['num'];
                                 Credentials
                                 <?php
                                 if ($num_credentials > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_credentials ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_credentials)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
                     </li>
+                    <?php } ?>
                     
                     <li class="nav-item">
-                        <a href="certificates.php" class="nav-link <?php if (basename($_SERVER["PHP_SELF"]) == "certificates.php") { echo "active"; } ?>">
-                            <i class="nav-icon fas fa-lock"></i>
-                            <p>
-                                Certificates
-                                <?php
-                                if ($num_certificates > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_certificates ?></span>
-                                <?php } ?>
-                            </p>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a href="domains.php" class="nav-link <?php if (basename($_SERVER["PHP_SELF"]) == "domains.php") { echo "active"; } ?>">
+                        <?php // Certificates is a tab of Domains (agentNavGroups()) ?>
+                        <a href="domains.php" class="nav-link <?= agentNavGroupActive('domains') ? 'active' : '' ?>">
                             <i class="nav-icon fas fa-globe"></i>
                             <p>
                                 Domains
                                 <?php
-                                if ($num_domains > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_domains ?></span>
+                                if ($num_domains + $num_certificates > 0) { ?>
+                                    <span class="right badge rounded-pill text-light" title="Domains and certificates"><?= number_format(intval($num_domains) + intval($num_certificates)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
                     </li>
 
+                    <li class="nav-item">
+                        <a href="shares.php" class="nav-link <?php if (basename($_SERVER["PHP_SELF"]) == "shares.php") { echo "active"; } ?>">
+                            <i class="nav-icon fas fa-share-alt"></i>
+                            <p>Shared Links</p>
+                        </a>
+                    </li>
+                    <?php } ?>
+
+                    <?php if ($config_module_enable_itdoc == 1) { ?>
                     <li class="nav-header mt-3">DOCUMENTATION</li>
 
                     <li class="nav-item">
@@ -151,7 +157,7 @@ $num_software = $row['num'];
                                 Licenses
                                 <?php
                                 if ($num_software > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_software ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_software)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
@@ -164,11 +170,12 @@ $num_software = $row['num'];
                                 Services
                                 <?php
                                 if ($num_services > 0) { ?>
-                                    <span class="right badge text-light"><?= $num_services ?></span>
+                                    <span class="right badge rounded-pill text-light"><?= number_format(intval($num_services)) ?></span>
                                 <?php } ?>
                             </p>
                         </a>
                     </li>
+                    <?php } ?>
 
                 <?php } ?>
 

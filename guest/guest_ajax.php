@@ -11,7 +11,6 @@ require_once "../config.php";
 // Set Timezone
 require_once "../includes/inc_set_timezone.php";
 require_once "../functions.php";
-require_once "../libs/totp/totp.php";
 
 
 /*
@@ -36,20 +35,21 @@ if (isset($_GET['stripe_create_pi'])) {
         LEFT JOIN clients ON invoice_client_id = client_id
         WHERE invoice_id = $invoice_id
         AND invoice_url_key = '$url_key'
-        AND invoice_status NOT IN ('Draft','Paid','Cancelled')
+        AND invoice_status NOT IN ('Draft','Paid','Cancelled','Non-Billable')
         LIMIT 1"
     );
     if (!$invoice_sql || mysqli_num_rows($invoice_sql) !== 1) {
-        exit("Invalid Invoice ID/SQL query");
+        exit(json_encode(['error' => 'This invoice is paid, or no longer open for payment']));
     }
 
+    // The prefix, currency and name as they are - they go to Stripe, not onto a page
     $row = mysqli_fetch_assoc($invoice_sql);
-    $invoice_prefix = escapeHtml($row['invoice_prefix']);
+    $invoice_prefix = (string) $row['invoice_prefix'];
     $invoice_number = intval($row['invoice_number']);
     $invoice_amount = floatval($row['invoice_amount']);
-    $invoice_currency_code = escapeHtml($row['invoice_currency_code']);
+    $invoice_currency_code = (string) $row['invoice_currency_code'];
     $client_id = intval($row['client_id']);
-    $client_name = escapeHtml($row['client_name']);
+    $client_name = (string) $row['client_name'];
 
     // Add up all the payments for the invoice and get the total amount paid to the invoice
     $sql_amount_paid = mysqli_query($mysqli, "SELECT SUM(payment_amount) AS amount_paid FROM payments WHERE payment_invoice_id = $invoice_id");
@@ -59,14 +59,19 @@ if (isset($_GET['stripe_create_pi'])) {
 
     $balance_to_pay = round($balance_to_pay, 2);
 
-    if (intval($balance_to_pay) == 0) {
-        exit("No balance outstanding");
+    // In whole cents - a balance under 1.00 can still be paid, and nothing owed (or overpaid) can't
+    if (intval(round($balance_to_pay * 100)) <= 0) {
+        exit(json_encode(['error' => 'Nothing is owed on this invoice']));
     }
 
     // Setup Stripe from payment_providers
-    $stripe_provider = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT payment_provider_id, payment_provider_private_key FROM payment_providers WHERE payment_provider_name = 'Stripe' LIMIT 1"));
+    $stripe_provider = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT payment_provider_id, payment_provider_private_key FROM payment_providers WHERE payment_provider_name = 'Stripe' AND payment_provider_active = 1 LIMIT 1"));
     if (!$stripe_provider) {
-        exit("Stripe not enabled / configured");
+        exit(json_encode(['error' => 'Paying online is not available just now']));
+    }
+    // Under Stripe's limit (Admin > Integrations > Payment Providers), as the invoice's Pay button
+    if (!billingOnlinePayAllowed($invoice_amount)) {
+        exit(json_encode(['error' => 'This invoice is over the limit for paying online - please get in touch to pay it another way']));
     }
     $stripe_provider_id = intval($stripe_provider['payment_provider_id']);
     $stripe_secret_key = $stripe_provider['payment_provider_private_key'];
@@ -82,24 +87,44 @@ if (isset($_GET['stripe_create_pi'])) {
     $stripe_customer = mysqli_fetch_assoc($stripe_customer_query);
     $stripe_customer_id = $stripe_customer ? escapeSql($stripe_customer['payment_provider_client']) : null;
 
-    $pi_description = "ITFlow: $client_name payment of $invoice_currency_code $balance_to_pay for $invoice_prefix$invoice_number";
+    // The card fee, when the client pays it - as guest_pay_invoice_stripe.php showed it, and booked from itflow_fees on the way back
+    $balance_cents = intval(round($balance_to_pay * 100));
+    $fee_cents = billingCardFeeCents($balance_cents, billingCardFeeFor($client_id));
+    $pi_metadata = [
+        'itflow_client_id' => $client_id,
+        'itflow_client_name' => $client_name,
+        'itflow_invoice_number' => $invoice_prefix . $invoice_number,
+        'itflow_invoice_id' => $invoice_id,
+    ];
+    if ($fee_cents > 0) {
+        $pi_metadata['itflow_fees'] = "$invoice_id:$fee_cents";
+    }
+
+    $pi_description = "ITFlow: $client_name payment of $invoice_currency_code " . number_format(($balance_cents + $fee_cents) / 100, 2, '.', '')
+        . ($fee_cents > 0 ? ' (with a ' . number_format($fee_cents / 100, 2, '.', '') . ' card fee)' : '') . " for $invoice_prefix$invoice_number";
 
     try {
         \Stripe\Stripe::setApiKey($stripe_secret_key);
 
-        $paymentIntent = \Stripe\PaymentIntent::create([
-            'amount' => intval(round($balance_to_pay * 100)), // Stripe expects cents
+        $pi_params = [
+            'amount' => $balance_cents + $fee_cents, // Stripe expects cents
             'currency' => $invoice_currency_code,
             'description' => $pi_description,
-            'metadata' => [
-                'itflow_client_id' => $client_id,
-                'itflow_client_name' => $client_name,
-                'itflow_invoice_number' => $invoice_prefix . $invoice_number,
-                'itflow_invoice_id' => $invoice_id,
-            ],
+            'metadata' => $pi_metadata,
             'payment_method_types' => ['card'],
             'customer' => $stripe_customer_id,
-        ]);
+        ];
+        try {
+            $paymentIntent = \Stripe\PaymentIntent::create($pi_params);
+        } catch (\Stripe\Exception\InvalidRequestException $e) {
+            // A customer Stripe no longer has - forgotten (next time they are set up again), and this payment goes ahead without one
+            if (!$stripe_customer_id || !billingStripeCustomerGone($e)) {
+                throw $e;
+            }
+            billingStripeCustomerForget($client_id, $stripe_customer_id);
+            unset($pi_params['customer']);
+            $paymentIntent = \Stripe\PaymentIntent::create($pi_params);
+        }
 
         $output = [
             'clientSecret' => $paymentIntent->client_secret,
@@ -117,44 +142,77 @@ if (isset($_GET['stripe_create_pi'])) {
 }
 
 /*
- * Returns the current TOTP code for a shared credential
- * Authenticated via the share ID + key, same as guest_view_item.php
+ * Starts setting autopay up from an invoice's link (guest_autopay.php,
+ * js/guest_autopay_stripe.js) - the client secret of Stripe's form to add
+ * the card (autopayCheckoutStart(), functions/billing_pay.php). Posted:
+ * invoice_id, url_key, name, email and agree, and pay_past_due with
+ * pay_past_due_split when they ticked to pay what is past due now too. The
+ * invoice's link key is the only proof, matched exactly.
  */
-if (isset($_GET['get_share_totp_token'])) {
+// A new card in place of one on autopay running out - from the reminder's link (guest/guest_card_update.php, cardUpdateCheckoutStart())
+if (isset($_GET['guest_card_update_checkout'])) {
 
     header('Content-Type: application/json');
+    header('Cache-Control: no-store');
 
-    $item_id = intval($_GET['id']);
-    $item_key = escapeSql($_GET['key']);
+    // logAudit() reads these globals - without them guest audit rows have no IP
+    $session_ip = escapeSql(getIP());
+    $session_user_agent = escapeSql(mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250));
 
-    // Deliberately no item_view_limit check here - the page view already consumed a view,
-    //  and blocking token refreshes would break rotation for limit-1 shares.
-    //  Active + expiry checks still apply, so revoking the share stops codes immediately.
-    $sql = mysqli_query($mysqli, "SELECT item_related_id, item_client_id FROM shared_items WHERE item_id = $item_id AND item_key = '$item_key' AND item_type = 'Credential' AND item_active = 1 AND item_expire_at > NOW() LIMIT 1");
-
-    if (!$sql || mysqli_num_rows($sql) !== 1) {
-        exit(json_encode(['error' => 'invalid']));
+    $card = cardUpdateRow($_POST['card'] ?? 0, is_string($_POST['key'] ?? null) ? $_POST['key'] : '');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !$card) {
+        http_response_code(404);
+        echo json_encode(['error' => "This link isn't working - open it again from the email."]);
+        exit;
+    }
+    if (empty($_POST['agree'])) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Tick the box to agree to autopay first.']);
+        exit;
     }
 
-    $row = mysqli_fetch_assoc($sql);
-    $credential_id = intval($row['item_related_id']);
-    $client_id = intval($row['item_client_id']);
+    $error = '';
+    $secret = cardUpdateCheckoutStart($card, is_string($_POST['name'] ?? null) ? $_POST['name'] : '', is_string($_POST['email'] ?? null) ? $_POST['email'] : '', $error);
+    if ($secret === '') {
+        http_response_code(400);
+        echo json_encode(['error' => $error]);
+        exit;
+    }
+    echo json_encode(['clientSecret' => $secret]);
+    exit;
+}
 
-    $credential_sql = mysqli_query($mysqli, "SELECT credential_otp_secret FROM credentials WHERE credential_id = $credential_id AND credential_client_id = $client_id LIMIT 1");
+if (isset($_GET['guest_autopay_checkout'])) {
 
-    if (!$credential_sql || mysqli_num_rows($credential_sql) !== 1) {
-        exit(json_encode(['error' => 'invalid']));
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+
+    // logAudit() reads these globals - without them guest audit rows have no IP
+    $session_ip = escapeSql(getIP());
+    $session_user_agent = escapeSql(mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250));
+
+    $invoice = billingRow('invoice', intval($_POST['invoice_id'] ?? 0), false);
+    $url_key = is_string($_POST['url_key'] ?? null) ? $_POST['url_key'] : '';
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !$invoice || (string) $invoice['invoice_url_key'] === '' || !hash_equals((string) $invoice['invoice_url_key'], $url_key)
+        || guestLinkExpired('invoice', $invoice['invoice_id'])) {
+        http_response_code(404);
+        echo json_encode(['error' => "This invoice link isn't working - open it again from the email."]);
+        exit;
+    }
+    if (empty($_POST['agree'])) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Tick the box to agree to autopay first.']);
+        exit;
     }
 
-    $totp_secret = mysqli_fetch_assoc($credential_sql)['credential_otp_secret'];
-
-    if (empty($totp_secret)) {
-        exit(json_encode(['error' => 'invalid']));
+    $error = '';
+    $pay_split = !empty($_POST['pay_past_due']) && is_string($_POST['pay_past_due_split'] ?? null) ? $_POST['pay_past_due_split'] : '';
+    $secret = autopayCheckoutStart($invoice, is_string($_POST['name'] ?? null) ? $_POST['name'] : '', is_string($_POST['email'] ?? null) ? $_POST['email'] : '', $pay_split, $error);
+    if ($secret === '') {
+        http_response_code(400);
+        echo json_encode(['error' => $error]);
+        exit;
     }
-
-    echo json_encode([
-        'token' => TokenAuth6238::getTokenCode(strtoupper($totp_secret)),
-        'expires_in' => 30 - (time() % 30)
-    ]);
+    echo json_encode(['clientSecret' => $secret]);
     exit;
 }

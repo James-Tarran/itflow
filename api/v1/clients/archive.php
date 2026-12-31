@@ -6,6 +6,11 @@ require_once '../require_post_method.php';
 // Default
 $update_count = false;
 
+// Not your own company's client record (clientIsOwn(), functions/auth.php)
+if (!empty($client_id) && clientIsOwn($client_id)) {
+    apiDeny("That is your own company's client record - pick another in Admin > Settings > Company details first, then archive it.");
+}
+
 if (!empty($client_id)) {
 
     // Fetch client info
@@ -35,7 +40,7 @@ if (!empty($client_id)) {
             $update_count = mysqli_affected_rows($mysqli);
 
             // Logging
-            logAudit("Contact", "Archive", "$client_name archived via API ($api_key_name)", $client_id);
+            logAudit("Client", "Archive", "$client_name archived via API ($api_key_name)", $client_id);
         }
     }
 }

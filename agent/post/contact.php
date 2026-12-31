@@ -2,6 +2,10 @@
 
 /*
  * ITFlow - GET/POST request handler for client contacts
+ *
+ * Inviting people to a client's portal: send_portal_invites (POST), and
+ * resend_portal_invite and cancel_portal_invite (GET with the token), all
+ * Client Modify (functions/portal_invite.php).
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
@@ -14,7 +18,7 @@ if (isset($_POST['add_contact'])) {
 
     require_once 'contact_model.php';
 
-    $client_id = intval($_POST['client_id']);
+    $client_id = intval($_POST['client_id'] ?? 0);
 
     enforceClientAccess($client_id);
 
@@ -23,8 +27,8 @@ if (isset($_POST['add_contact'])) {
     if ($name && $email && $auth_method) {
 
         // Set password
-        if (!empty($_POST['contact_password'])) {
-            $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
+        if ($contact_password !== '') {
+            $password_hash = password_hash($contact_password, PASSWORD_DEFAULT);
         } else {
             // Set a random password
             $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
@@ -35,17 +39,18 @@ if (isset($_POST['add_contact'])) {
         $user_id = mysqli_insert_id($mysqli);
     }
 
-    mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
+    mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email'$email_alt_sql, contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_user_id = $user_id, contact_client_id = $client_id");
 
     $contact_id = mysqli_insert_id($mysqli);
 
-    // Add Tags
-    if (isset($_POST['tags'])) {
-        foreach($_POST['tags'] as $tag) {
-            $tag = intval($tag);
-            mysqli_query($mysqli, "INSERT INTO contact_tags SET contact_id = $contact_id, tag_id = $tag");
-        }
-    }
+    // Texts - whether they agreed to texts about their work (functions/sms.php)
+    smsContactOptInFromForm($contact_id, $_POST, $client_id);
+
+    // Tags - contact tags only, and an admin can type a new one in (functions/tags.php)
+    tagSetForRecord('contact', $contact_id, (array) ($_POST['tags'] ?? []));
+
+    // Where they work - the client's own locations
+    linkSet('contact', $contact_id, 'location', $_POST['locations'] ?? []);
 
     //Update Primary contact in clients if primary contact is checked
     if ($contact_primary == 1) {
@@ -54,14 +59,14 @@ if (isset($_POST['add_contact'])) {
     }
 
     // Check for and process image/photo
-    if (isset($_FILES['file']['tmp_name'])) {
+    if (!empty($_FILES['file']['tmp_name'])) {
         if ($new_file_name = checkFileUpload($_FILES['file'], array('jpg', 'jpeg', 'gif', 'png', 'webp'))) {
 
             $file_tmp_path = $_FILES['file']['tmp_name'];
 
             // directory in which the uploaded file will be moved
             if (!file_exists("../uploads/clients/$client_id")) {
-                mkdir("../uploads/clients/$client_id");
+                mkdir("../uploads/clients/$client_id", 0755, true);
             }
             $upload_file_dir = "../uploads/clients/$client_id/";
             $dest_path = $upload_file_dir . $new_file_name;
@@ -72,11 +77,21 @@ if (isset($_POST['add_contact'])) {
         }
     }
 
-    logAudit("Contact", "Create", "$session_name created contact $name", $client_id, $contact_id);
+    // Their invite to the portal - a link to set a password, never the password (functions/portal.php)
+    $invited = null;
+    if ($user_id && !empty($_POST['send_email'])) {
+        $invited = portalMailInvite($user_id);
+    }
+
+    logAudit("Contact", "Create", "$session_name created contact $name" . ($invited ? ' and emailed a client portal invite' : ''), $client_id, $contact_id);
 
     triggerCustomAction('contact_create', $contact_id);
 
-    flashAlert("Contact <strong>$name</strong> created");
+    $contact_label = getFieldById('contacts', $contact_id, 'contact_name');
+    inlineSaveAnswer(['ok' => true, 'value' => (string) $contact_id, 'label' => $contact_label,
+        'message' => "Contact $contact_label created" . ($invited === false ? ' - the portal invite was not sent' : ''), 'warning' => $invited === false]);
+
+    flashAlert("Contact <strong>" . stripslashes($name) . "</strong> created" . ($invited ? ' and invited to the client portal' : ($invited === false ? ' - the portal invite was not sent, as ' . (portalMailReady() ? 'their email address is not valid' : 'outgoing mail is not set up') : '')), $invited === false ? 'warning' : 'success');
 
     redirect();
 
@@ -94,33 +109,40 @@ if (isset($_POST['edit_contact'])) {
     $send_email = intval($_POST['send_email'] ?? 0);
 
     // Get Contact Info
-    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id, contact_email FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
-    $existing_file_name = escapeSql($row['contact_photo']);
+    if (!$row) {
+        flashAlert("That contact no longer exists", 'error');
+        redirect();
+    }
+    $existing_file_name = basename((string) $row['contact_photo']);
     $contact_user_id = intval($row['contact_user_id']);
     $client_id = intval($row['contact_client_id']);
 
     enforceClientAccess();
 
     if (!file_exists("../uploads/clients/$client_id")) {
-        mkdir("../uploads/clients/$client_id");
+        mkdir("../uploads/clients/$client_id", 0755, true);
     }
 
-    // Update Existing User
+    // Update Existing User - their portal access only when the form had it
     if ($contact_user_id > 0) {
-        mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id");
+        mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email' WHERE user_id = $contact_user_id");
+        if ($auth_method_posted) {
+            mysqli_query($mysqli, "UPDATE users SET user_auth_method = '$auth_method' WHERE user_id = $contact_user_id");
+        }
 
         // Set password
-        if ($_POST['contact_password']) {
-            $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
+        if ($contact_password !== '') {
+            $password_hash = password_hash($contact_password, PASSWORD_DEFAULT);
             mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $contact_user_id");
         }
-    // Create New User
-    } elseif ($contact_user_id == 0 && $name && $email && $auth_method) {
+    // Create New User - not for one of your agents, who sign in as an agent (functions/user_contact.php)
+    } elseif ($contact_user_id == 0 && $name && $email && $auth_method && !contactAgent($contact_id)) {
 
         // Set password
-        if ($_POST['contact_password']) {
-            $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
+        if ($contact_password !== '') {
+            $password_hash = password_hash($contact_password, PASSWORD_DEFAULT);
         } else {
             // Set a random password
             $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
@@ -132,10 +154,19 @@ if (isset($_POST['edit_contact'])) {
 
     }
 
-    mysqli_query($mysqli,"UPDATE contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $contact_user_id WHERE contact_id = $contact_id");
+    mysqli_query($mysqli,"UPDATE contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email'$email_alt_sql, contact_pin = '$pin'" . (isset($_POST['notes']) ? ", contact_notes = '$notes'" : '') . ", contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_user_id = $contact_user_id WHERE contact_id = $contact_id");
 
-    // Upload Photo
-    if (isset($_FILES['file']['tmp_name'])) {
+    // A new address hasn't bounced (functions/contact_bounce.php)
+    if (strtolower(trim((string) $row['contact_email'])) !== strtolower(trim((string) stripslashes($email)))) {
+        contactBounceClear($contact_id);
+    }
+
+    // Texts - whether they agreed to texts about their work (functions/sms.php)
+    smsContactOptInFromForm($contact_id, $_POST, $client_id);
+
+    // Upload Photo - replacing the old one, if there was one
+    $old_photo_path = $existing_file_name !== '' ? "../uploads/clients/$client_id/$existing_file_name" : '';
+    if (!empty($_FILES['file']['tmp_name'])) {
         if ($new_file_name = checkFileUpload($_FILES['file'], array('jpg', 'jpeg', 'gif', 'png', 'webp'))) {
 
             // Set directory in which the uploaded file will be moved
@@ -145,24 +176,27 @@ if (isset($_POST['edit_contact'])) {
 
             move_uploaded_file($file_tmp_path, $dest_path);
 
-            //Delete old file
-            unlink("../uploads/clients/$client_id/$existing_file_name");
+            // Delete old file
+            if ($old_photo_path && is_file($old_photo_path)) {
+                unlink($old_photo_path);
+            }
 
             mysqli_query($mysqli,"UPDATE contacts SET contact_photo = '$new_file_name' WHERE contact_id = $contact_id");
 
         }
+    } elseif (!empty($_POST['remove_photo'])) {
+        if ($old_photo_path && is_file($old_photo_path)) {
+            unlink($old_photo_path);
+        }
+        mysqli_query($mysqli,"UPDATE contacts SET contact_photo = NULL WHERE contact_id = $contact_id");
     }
 
-    // Tags
-    // Delete existing tags
-    mysqli_query($mysqli, "DELETE FROM contact_tags WHERE contact_id = $contact_id");
+    // Tags - contact tags only, and an admin can type a new one in (functions/tags.php)
+    tagSetForRecord('contact', $contact_id, (array) ($_POST['tags'] ?? []));
 
-    // Add new tags
-    if (isset($_POST['tags'])) {
-        foreach($_POST['tags'] as $tag) {
-            $tag = intval($tag);
-            mysqli_query($mysqli, "INSERT INTO contact_tags SET contact_id = $contact_id, tag_id = $tag");
-        }
+    // Where they work - only a form that showed it changes it
+    if (isset($_POST['locations_form'])) {
+        linkSet('contact', $contact_id, 'location', $_POST['locations'] ?? []);
     }
 
     // Update Primary contact in clients if primary contact is checked
@@ -171,57 +205,17 @@ if (isset($_POST['edit_contact'])) {
         mysqli_query($mysqli,"UPDATE contacts SET contact_primary = 1, contact_important = 1 WHERE contact_id = $contact_id");
     }
 
-    // Send contact a welcome e-mail, if specified
-    if ($send_email && $auth_method && $config_smtp_provider && $contact_user_id) {
-
-        // Sanitize Config vars from get_settings.php
-        $config_ticket_from_email = escapeSql($config_ticket_from_email);
-        $config_ticket_from_name = escapeSql($config_ticket_from_name);
-        $config_mail_from_email = escapeSql($config_mail_from_email);
-        $config_mail_from_name = escapeSql($config_mail_from_name);
-        $config_base_url = escapeSql($config_base_url);
-
-        // Get Company Phone Number
-        $sql = mysqli_query($mysqli,"SELECT company_name, company_phone FROM companies WHERE company_id = 1");
-        $row = mysqli_fetch_assoc($sql);
-        $company_name = escapeSql($row['company_name']);
-        $company_phone = escapeSql(formatPhoneNumber($row['company_phone']));
-
-        // Authentication info (azure, reset password, or tech-provided temporary password)
-
-        if ($auth_method == 'azure') {
-            $password_info = "Login with your Microsoft (Azure AD) account.";
-        } elseif (empty($_POST['contact_password'])) {
-            $password_info = "Request a password reset at https://$config_base_url/client/login_reset.php";
-        } else {
-            $password_info = mysqli_real_escape_string($mysqli, $_POST['contact_password'] . " -- Please change on first login");
-        }
-
-        $subject = "Your new $company_name portal account";
-        $body = "Hello $name,<br><br>$company_name has created a support portal account for you. <br><br>Username: $email<br>Password: $password_info<br><br>Login URL: https://$config_base_url/client/<br><br>--<br>$company_name - Support<br>$config_ticket_from_email<br>$company_phone";
-
-        // Queue Mail
-        $data = [
-            [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $email,
-                'recipient_name' => $name,
-                'subject' => $subject,
-                'body' => $body,
-            ]
-        ];
-        addToMailQueue($data);
-        // Get Email ID for reference
-        $email_id = mysqli_insert_id($mysqli);
-
+    // Their invite to the portal - a link to set a password, never the password (functions/portal.php)
+    $invited = null;
+    if ($send_email && $auth_method && $contact_user_id) {
+        $invited = portalMailInvite($contact_user_id);
     }
 
-    logAudit("Contact", "Edit", "$session_name edited contact $name", $client_id, $contact_id);
+    logAudit("Contact", "Edit", "$session_name edited contact $name" . ($invited ? ' and emailed a client portal invite' : ''), $client_id, $contact_id);
 
     triggerCustomAction('contact_update', $contact_id);
 
-    flashAlert("Contact <strong>$name</strong> updated");
+    flashAlert("Contact <strong>" . stripslashes($name) . "</strong> saved" . ($invited ? ' and invited to the client portal' : ($invited === false ? ' - the portal invite was not sent, as ' . (portalMailReady() ? 'their email address is not valid' : 'outgoing mail is not set up') : '')), $invited === false ? 'warning' : 'success');
 
     redirect();
 
@@ -240,6 +234,10 @@ if (isset($_POST['add_contact_note'])) {
     // Get Contact details for logging and alerting
     $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
 
@@ -252,7 +250,7 @@ if (isset($_POST['add_contact_note'])) {
     //Logging
     logAudit("Contact", "Edit", "$session_name created a $type note for contact $contact_name", $client_id, $contact_id);
 
-    $_SESSION['alert_message'] = "Note <strong>$type</strong> created for <strong>$contact_name</strong>";
+    flashAlert("Note <strong>" . escapeHtml(stripslashes($type)) . "</strong> created for <strong>" . escapeHtml($row['contact_name']) . "</strong>");
 
     redirect();
 
@@ -269,6 +267,10 @@ if (isset($_GET['archive_contact_note'])) {
     // Get Contact Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT contact_note_type, contact_id, contact_name, contact_client_id FROM contact_notes LEFT JOIN contacts ON contact_id = contact_note_contact_id WHERE contact_note_id = $contact_note_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That note no longer exists', 'error');
+        redirect();
+    }
     $contact_note_type = escapeSql($row['contact_note_type']);
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
@@ -276,39 +278,17 @@ if (isset($_GET['archive_contact_note'])) {
 
     enforceClientAccess();
 
+    $undo = undoSnapshot('contact_notes', 'contact_note_id', [$contact_note_id], ['contact_note_archived_at']); // for Undo on the message
     mysqli_query($mysqli,"UPDATE contact_notes SET contact_note_archived_at = NOW() WHERE contact_note_id = $contact_note_id");
 
     logAudit("Contact", "Edit", "$session_name archived note $contact_note_type for $contact_name", $client_id, $contact_id);
 
-    flashAlert("Note <strong>$contact_note_type</strong> archived", 'error');
-
-    redirect();
-
-}
-
-if (isset($_GET['restore_contact_note'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_note_id = intval($_GET['unarchive_contact_note']);
-
-    // Get Contact Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT contact_note_type, contact_id, contact_name, contact_client_id FROM contact_notes LEFT JOIN contacts ON contact_id = contact_note_contact_id WHERE contact_note_id = $contact_note_id");
-    $row = mysqli_fetch_assoc($sql);
-    $contact_note_type = escapeSql($row['contact_note_type']);
-    $contact_name = escapeSql($row['contact_name']);
-    $client_id = intval($row['contact_client_id']);
-    $contact_id = intval($row['contact_id']);
-
-    enforceClientAccess();
-
-    mysqli_query($mysqli,"UPDATE contact_notes SET contact_note_archived_at = NULL WHERE contact_note_id = $contact_note_id");
-
-    logAudit("Contact", "Edit", "$session_name restored note $contact_note_type for $contact_name", $client_id, $contact_id);
-
-    flashAlert("Note <strong>$contact_note_type</strong> restored");
+    flashAlert("Note <strong>" . escapeHtml($row['contact_note_type']) . "</strong> archived", 'error');
+    // Archived notes aren't listed anywhere - Undo is the way back, for the contact's client
+    undoOffer("Note <strong>" . escapeHtml($row['contact_note_type']) . "</strong> back on the contact", array_map(function ($step) use ($client_id) {
+        $step[6] = $client_id;
+        return $step;
+    }, undoChangedSteps($undo)), 'module_client', 2);
 
     redirect();
 
@@ -325,6 +305,10 @@ if (isset($_GET['delete_contact_note'])) {
     // Get Contact Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT contact_note_type, contact_id, contact_name, contact_client_id FROM contact_notes LEFT JOIN contacts ON contact_id = contact_note_contact_id WHERE contact_note_id = $contact_note_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That note no longer exists', 'error');
+        redirect();
+    }
     $contact_note_type = escapeSql($row['contact_note_type']);
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
@@ -336,229 +320,111 @@ if (isset($_GET['delete_contact_note'])) {
 
     logAudit("Contact", "Edit", "$session_name deleted $contact_note_type note for $contact_name", $client_id, $contact_id);
 
-    flashAlert("Note <strong>$contact_note_type</strong> deleted.", 'error');
+    flashAlert("Note <strong>" . escapeHtml(stripslashes($contact_note_type)) . "</strong> deleted", 'error');
 
     redirect();
 
 }
 
-if (isset($_POST['bulk_assign_contact_location'])) {
+if (isset($_POST['bulk_edit_contacts'])) {
 
     validateCSRFToken();
 
     enforceUserPermission('module_client', 2);
 
-    $location_id = intval($_POST['bulk_location_id']);
-
-    // Get Location name for logging and Notification
-    $sql = mysqli_query($mysqli,"SELECT location_name, location_client_id FROM locations WHERE location_id = $location_id");
-    $row = mysqli_fetch_assoc($sql);
-    $location_name = escapeSql($row['location_name']);
-    $client_id = intval($row['location_client_id']);
-
-    enforceClientAccess();
-
-    // Assign Location to Selected Contacts
-    if (isset($_POST['contact_ids'])) {
-
-        // Get Selected Contacts Count
-        $contact_count = count($_POST['contact_ids']);
-
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-
-            mysqli_query($mysqli,"UPDATE contacts SET contact_location_id = $location_id WHERE contact_id = $contact_id");
-
-            logAudit("Contact", "Edit", "$session_name assigned $contact_name to location $location_name", $client_id, $contact_id);
-
-        } // End Assign Location Loop
-
-        logAudit("Contact", "Bulk Edit", "$session_name assigned $contact_count contacts to location $location_name", $client_id);
-
-        flashAlert("<b>$contact_count</b> contacts assigned to location <b>$location_name</b>");
+    // Each field only when one was picked - "No change" leaves it as it is (functions/bulk_edit.php)
+    $location = null;
+    if (bulkEditPicked('location_id')) {
+        $location = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT location_id, location_name, location_client_id FROM locations WHERE location_id = " . intval($_POST['location_id'])));
+        if (!$location || !hasClientAccess($location['location_client_id'])) {
+            flashAlert('That location no longer exists', 'error');
+            redirect();
+        }
+    }
+    $phone = bulkEditText('phone', 200);
+    if ($phone !== null) {
+        $phone = preg_replace("/[^0-9]/", '', $phone);
+    }
+    $department = bulkEditText('department', 200);
+    $roles = [];
+    foreach (['important', 'billing', 'technical'] as $role) {
+        if (bulkEditPicked($role)) {
+            $roles["contact_$role"] = intval($_POST[$role]) ? 1 : 0;
+        }
+    }
+    if (!$location && $phone === null && $department === null && !$roles) {
+        flashAlert('Nothing picked to change', 'warning');
+        redirect();
     }
 
-    redirect();
+    // for Undo on the message - and a location added is taken off again
+    $columns = array_merge(array_keys(array_filter(['contact_phone' => $phone !== null, 'contact_department' => $department !== null])), array_keys($roles));
+    $undo = undoSnapshot('contacts', 'contact_id', $_POST['contact_ids'] ?? [], $columns, 'contact_client_id');
 
-}
+    $count = 0;
+    $other_client = 0;
+    $placed = [];
+    foreach (array_unique(array_map('intval', (array) ($_POST['contact_ids'] ?? []))) as $contact_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id"));
+        if (!$row || !hasClientAccess($row['contact_client_id'])) {
+            continue;
+        }
+        $contact_name = escapeSql($row['contact_name']);
+        $client_id = intval($row['contact_client_id']);
 
-if (isset($_POST['bulk_edit_contact_phone'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $phone = preg_replace("/[^0-9]/", '', $_POST['bulk_phone']);
-
-    // Assign Location to Selected Contacts
-    if (isset($_POST['contact_ids'])) {
-
-        // Get Selected Contacts Count
-        $contact_count = count($_POST['contact_ids']);
-
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-            $client_id = intval($row['contact_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE contacts SET contact_phone = '$phone' WHERE contact_id = $contact_id");
-
-            logAudit("Contact", "Edit", "$session_name set Phone Number to $phone for $contact_name", $client_id, $contact_id);
-
-        } // End Assign Location Loop
-
-        logAudit("Contact", "Bulk Edit", "$session_name set the Phone Number $phone for $contact_count contacts", $client_id);
-
-        flashAlert("Phone Number set to <b>" . formatPhoneNumber($phone) . "</b> on $contact_count</b> contacts");
-    }
-
-    redirect();
-
-}
-
-if (isset($_POST['bulk_edit_contact_department'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $department = escapeSql($_POST['bulk_department']);
-
-    // Assign Location to Selected Contacts
-    if (isset($_POST['contact_ids'])) {
-
-        // Get Selected Contacts Count
-        $contact_count = count($_POST['contact_ids']);
-
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-            $client_id = intval($row['contact_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE contacts SET contact_department = '$department' WHERE contact_id = $contact_id");
-
-            logAudit("Contact", "Edit", "$session_name set Department to $department for $contact_name", $client_id, $contact_id);
-
-        } // End Assign Location Loop
-
-        logAudit("Contact", "Bulk Edit", "$session_name set the department $department for $contact_count contacts", $client_id);
-
-        flashAlert("You set the Department to <strong>$department</strong> for <strong>$contact_count</strong> contacts");
-    }
-
-    redirect();
-
-}
-
-if (isset($_POST['bulk_edit_contact_role'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_important = intval($_POST['bulk_contact_important']);
-    $contact_billing = intval($_POST['bulk_contact_billing']);
-    $contact_technical = intval($_POST['bulk_contact_technical']);
-
-    // Assign Location to Selected Contacts
-    if (isset($_POST['contact_ids'])) {
-
-        // Get Selected Contacts Count
-        $contact_count = count($_POST['contact_ids']);
-
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-            $client_id = intval($row['contact_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE contacts SET contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical WHERE contact_id = $contact_id");
-
+        $sets = [];
+        // A location is the client's - only that client's contacts take it, as well as where they work already (linkAdd() logs it)
+        $added = false;
+        if ($location && intval($location['location_client_id']) === $client_id) {
+            if (linkAdd('contact', $contact_id, 'location', [intval($location['location_id'])])) {
+                $added = true;
+                $placed[$contact_id][] = ['unlink', 'contact', $contact_id, 'location', intval($location['location_id'])];
+            }
+        } elseif ($location) {
+            $other_client++;
+        }
+        if ($phone !== null) {
+            $sets[] = "contact_phone = '$phone'";
+            logAudit("Contact", "Edit", "$session_name set Phone Number to " . ($phone !== '' ? $phone : 'none') . " for $contact_name", $client_id, $contact_id);
+        }
+        if ($department !== null) {
+            $sets[] = "contact_department = '" . escapeSql($department) . "'";
+            logAudit("Contact", "Edit", "$session_name set Department to " . escapeSql($department !== '' ? $department : 'none') . " for $contact_name", $client_id, $contact_id);
+        }
+        foreach ($roles as $column => $on) {
+            $sets[] = "$column = $on";
+        }
+        if ($roles) {
             logAudit("Contact", "Edit", "$session_name updated the contact role for $contact_name", $client_id, $contact_id);
-
+        }
+        if (!$sets) {
+            $count += $added ? 1 : 0;
+            continue;
+        }
+        mysqli_query($mysqli, "UPDATE contacts SET " . implode(', ', $sets) . " WHERE contact_id = $contact_id");
+        if ($roles) {
             triggerCustomAction('contact_update', $contact_id);
-
-        } // End Assign Location Loop
-
-        logAudit("Contact", "Bulk Edit", "$session_name edited the contact role for $contact_count contacts", $client_id);
-
-        flashAlert("You updated contact roles for <b>$contact_count</b> contacts");
+        }
+        $count++;
     }
 
-    redirect();
-
-}
-
-if (isset($_POST['bulk_assign_contact_tags'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    // Assign Location to Selected Contacts
-    if (isset($_POST['contact_ids'])) {
-
-        // Get Selected Contacts Count
-        $count = count($_POST['contact_ids']);
-
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-            $client_id = intval($row['contact_client_id']);
-
-            enforceClientAccess();
-
-            if($_POST['bulk_remove_tags']) {
-                // Delete tags if chosed to do so
-                mysqli_query($mysqli, "DELETE FROM contact_tags WHERE contact_id = $contact_id");
-            }
-
-            // Add new tags
-            if (isset($_POST['bulk_tags'])) {
-                foreach($_POST['bulk_tags'] as $tag) {
-                    $tag = intval($tag);
-
-                    $sql = mysqli_query($mysqli,"SELECT 1 FROM contact_tags WHERE contact_id = $contact_id AND tag_id = $tag");
-                    if (mysqli_num_rows($sql) == 0) {
-                        mysqli_query($mysqli, "INSERT INTO contact_tags SET contact_id = $contact_id, tag_id = $tag");
-                    }
-                }
-            }
-
-            logAudit("Contact", "Edit", "$session_name added tags to $contact_name", $client_id, $contact_id);
-
-        } // End Assign Location Loop
-
-        logAudit("Contact", "Bulk Edit", "$session_name added tags for $contact_count contacts", $client_id);
-
-        flashAlert("You assigned tags for <strong>$count</strong> contacts");
+    $parts = [];
+    if ($location) {
+        $parts[] = 'works at <strong>' . escapeHtml($location['location_name']) . '</strong>';
     }
+    if ($phone !== null) {
+        $parts[] = 'phone number <strong>' . ($phone !== '' ? escapeHtml(formatPhoneNumber($phone)) : 'cleared') . '</strong>';
+    }
+    if ($department !== null) {
+        $parts[] = 'department <strong>' . ($department !== '' ? escapeHtml($department) : 'cleared') . '</strong>';
+    }
+    foreach ($roles as $column => $on) {
+        $parts[] = ($on ? '' : 'not ') . '<strong>' . str_replace('contact_', '', $column) . '</strong>';
+    }
+    logAudit("Contact", "Bulk Edit", "$session_name edited $count contact(s) - " . escapeSql(html_entity_decode(strip_tags(implode(', ', $parts)), ENT_QUOTES)));
+
+    bulkEditFlash($count, 'contact', 'contacts', $parts, $other_client ? ["<strong>$other_client</strong> of another client kept " . ($other_client === 1 ? 'its' : 'their') . ' location'] : []);
+    undoOfferChangesOf([[$undo, '']], "Put back on <strong>{n}</strong> contact{s}", 'module_client', 2, 's', $placed);
 
     redirect();
 
@@ -568,50 +434,24 @@ if (isset($_POST['send_bulk_mail_now'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_client');
+    // Emailing clients is changing things for them, not looking - Modify, as for clients
+    enforceUserPermission('module_client', 2);
 
-    if (isset($_POST['contact_ids'])) {
+    $contact_ids = array_values(array_filter(array_map('intval', (array) ($_POST['contact_ids'] ?? []))));
 
-        $count = count($_POST['contact_ids']);
-
-        $mail_from = escapeSql($_POST['mail_from']);
-        $mail_from_name = escapeSql($_POST['mail_from_name']);
-        $subject = escapeSql($_POST['subject']);
-        $body = mysqli_escape_string($mysqli, $_POST['body']);
-        $queued_at = escapeSql($_POST['queued_at']);
-
-        // Add Emails
-        foreach($_POST['contact_ids'] as $contact_id) {
-            $contact_id = intval($contact_id);
-
-            $sql = mysqli_query($mysqli,"SELECT contact_client_id, contact_email, contact_name FROM contacts WHERE contact_id = $contact_id");
-            $row = mysqli_fetch_assoc($sql);
-            $contact_name = escapeSql($row['contact_name']);
-            $contact_email = escapeSql($row['contact_email']);
-            $client_id = intval($row['contact_client_id']);
-
-            enforceClientAccess();
-
-            // Queue Mail
-            $data[] = [
-                'from' => $mail_from,
-                'from_name' => $mail_from_name,
-                'recipient' => $contact_email,
-                'recipient_name' => $contact_name,
-                'subject' => $subject,
-                'body' => $body,
-                'queued_at' => $queued_at
-            ];
+    // Every contact picked - checked before anything is queued. Those who bounced or left are left out (emailBulkRecipients())
+    $rows = [];
+    foreach ($contact_ids as $contact_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_id, contact_client_id, contact_email, contact_name, client_name, " . contactBounceColumns() . ", " . contactUnsubscribeColumns() . " FROM contacts
+            JOIN clients ON client_id = contact_client_id WHERE contact_id = $contact_id AND contact_archived_at IS NULL"));
+        if (!$row) {
+            continue;
         }
-        addToMailQueue($data);
-
-        logAudit("Bulk Mail", "Send", "$session_name sent $count messages via bulk mail");
-
-        flashAlert("<strong>$count</strong> messages queued");
-
+        enforceClientAccess(intval($row['contact_client_id']));
+        $rows[] = $row;
     }
 
-    redirect();
+    emailBulkPost($rows);
 
 }
 
@@ -621,6 +461,7 @@ if (isset($_POST['bulk_archive_contacts'])) {
 
     enforceUserPermission('module_client', 2);
 
+    $undo = undoArchiveBefore('contact', $_POST['contact_ids'] ?? []); // for Undo on the message
     if (isset($_POST['contact_ids'])) {
 
         $count = 0; // Default 0
@@ -640,13 +481,13 @@ if (isset($_POST['bulk_archive_contacts'])) {
 
             enforceClientAccess();
 
-            // Archive Contact User
-            if ($contact_user_id > 0) {
-                mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
-            }
-
-
+            // A primary contact is left as it is - its portal login with it
             if($contact_primary == 0) {
+                // Archive Contact User
+                if ($contact_user_id > 0) {
+                    mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
+                }
+
                 mysqli_query($mysqli,"UPDATE contacts SET contact_important = 0, contact_billing = 0, contact_technical = 0, contact_archived_at = NOW() WHERE contact_id = $contact_id");
 
                 // Individual Contact logging
@@ -659,7 +500,8 @@ if (isset($_POST['bulk_archive_contacts'])) {
 
         logAudit("Contact", "Bulk Archive", "$session_name archived $count contacts", $client_id);
 
-        flashAlert("Archived $count contact(s)", 'error');
+        flashAlert("Archived <strong>$count</strong> contact" . ($count === 1 ? '' : 's'), 'error');
+        undoOfferArchive($undo);
 
     }
 
@@ -704,7 +546,7 @@ if (isset($_POST['bulk_restore_contacts'])) {
 
         logAudit("Contact", "Bulk Restore", "$session_name restored $count contacts", $client_id);
 
-        flashAlert("Restored <strong>$count</strong> contact(s)");
+        flashAlert("Restored <strong>$count</strong> contact" . ($count === 1 ? '' : 's'));
 
     }
 
@@ -739,9 +581,13 @@ if (isset($_POST['bulk_delete_contacts'])) {
             // Delete Contact User
             if ($contact_user_id > 0) {
                 mysqli_query($mysqli,"DELETE FROM users WHERE user_id = $contact_user_id");
+                if (passkeysReady()) {
+                    passkeysForget($contact_user_id);
+                }
             }
 
             mysqli_query($mysqli, "DELETE FROM contacts WHERE contact_id = $contact_id AND contact_client_id = $client_id");
+            userContactUnlink([$contact_id]);
 
             logAudit("Contact", "Delete", "$session_name deleted $contact_name", $client_id);
 
@@ -749,7 +595,7 @@ if (isset($_POST['bulk_delete_contacts'])) {
 
         logAudit("Contact", "Bulk Delete", "$session_name deleted $count contacts", $client_id);
 
-        flashAlert("You deleted <strong>$count</strong> contact(s)");
+        flashAlert("Deleted <strong>$count</strong> contact" . ($count === 1 ? '' : 's'), 'error');
 
     }
 
@@ -766,14 +612,20 @@ if (isset($_GET['anonymize_contact'])) {
     $contact_id = intval($_GET['anonymize_contact']);
 
     // Get contact & client info
-    $sql = mysqli_query($mysqli,"SELECT contact_name, contact_email, contact_phone, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_name, contact_email, " . contactEmailAltColumn() . ", contact_phone, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
 
     $contact_name = escapeSql($row['contact_name']);
-    $contact_first_name = explode(" ", $contact_name)[0];
-    $contact_email = escapeSql($row['contact_email']);
-    $contact_phone = escapeSql($row['contact_phone']);
-    $info_to_redact = array($contact_name, $contact_first_name, $contact_email, $contact_phone);
+    // Redacted as stored, not SQL-escaped - a name with an apostrophe was missed - and never an empty value.
+    // Longest first, so the first name doesn't take a piece out of the email address before it goes
+    $info_to_redact = array_values(array_filter(array_map('strval', [$row['contact_name'], explode(" ", (string) $row['contact_name'])[0], $row['contact_email'], $row['contact_email_alt'], $row['contact_phone']]), 'strlen'));
+    usort($info_to_redact, function ($a, $b) {
+        return strlen($b) - strlen($a);
+    });
 
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);
@@ -788,13 +640,16 @@ if (isset($_GET['anonymize_contact'])) {
     mysqli_query($mysqli,"UPDATE contacts SET contact_title = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_department = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_email = '' WHERE contact_id = $contact_id");
+    if (contactEmailAltReady()) {
+        mysqli_query($mysqli,"UPDATE contacts SET contact_email_alt = '' WHERE contact_id = $contact_id");
+    }
     mysqli_query($mysqli,"UPDATE contacts SET contact_phone = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_extension = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_mobile = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_photo = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_pin = '' WHERE contact_id = $contact_id");
     mysqli_query($mysqli,"UPDATE contacts SET contact_notes = '' WHERE contact_id = $contact_id");
-    mysqli_query($mysqli,"UPDATE contacts SET contact_location_id = '0' WHERE contact_id = $contact_id");
+    mysqli_query($mysqli,"DELETE FROM contact_locations WHERE contact_id = $contact_id");
 
     // Remove Billing, Technical, Important Roles
     mysqli_query($mysqli,"UPDATE contacts SET contact_important = 0, contact_billing = 0, contact_technical = 0 WHERE contact_id = $contact_id");
@@ -806,7 +661,6 @@ if (isset($_GET['anonymize_contact'])) {
         mysqli_query($mysqli,"UPDATE users SET user_name = 'Archived - $unix_timestamp', user_email = 'Archived - $unix_timestamp', user_archived_at = NOW() WHERE user_id = $contact_user_id");
     }
 
-
     // Redact audit logs
     $log_sql = mysqli_query($mysqli, "SELECT log_description, log_id FROM logs WHERE log_client_id =  $client_id");
     while ($log = mysqli_fetch_assoc($log_sql)) {
@@ -817,7 +671,6 @@ if (isset($_GET['anonymize_contact'])) {
 
         mysqli_query($mysqli,"UPDATE logs SET log_description = '$description' WHERE log_id = $log_id AND log_client_id = $client_id");
     }
-
 
     // Get all tickets this contact raised
     $contact_tickets_sql = mysqli_query($mysqli, "SELECT ticket_details, ticket_id, ticket_subject FROM tickets WHERE ticket_client_id = $client_id AND ticket_contact_id =  $contact_id");
@@ -859,7 +712,217 @@ if (isset($_GET['anonymize_contact'])) {
 
     logAudit("Contact", "Archive", "$session_name archived and anonymized contact", $client_id, $contact_id);
 
-    flashAlert("Contact $contact_name anonymized & archived", 'error');
+    flashAlert("Contact <strong>" . stripslashes($contact_name) . "</strong> anonymized and archived", 'error');
+
+    redirect();
+
+}
+
+if (isset($_GET['portal_view_as'])) {
+
+    /*
+     * View as contact - the client portal as this contact sees it, read only,
+     * in this browser (functions/portal.php). Needs read access to clients and
+     * support and access to the client; billing shows when the agent's role
+     * also reads sales and financial. Logged, and the portal says so on every
+     * page until they leave it.
+     */
+    validateCSRFToken();
+
+    $contact_id = intval($_GET['portal_view_as']);
+    $access = portalViewAsAccess($session_user_id, $contact_id);
+    if (!$access) {
+        flashAlert("You can't view the portal as that contact - it needs the client portal on, read access to clients and support, and the client", 'error');
+        redirect();
+    }
+
+    // A portal sign-in left over in this browser would take the place of the view
+    unset($_SESSION['client_logged_in'], $_SESSION['client_id'], $_SESSION['contact_id']);
+    $_SESSION['portal_view_as'] = ['contact_id' => $contact_id, 'started' => time()];
+
+    logAudit("Contact", "View As", "$session_name viewed the client portal as " . escapeSql($access['contact_name']), $access['client_id'], $contact_id);
+
+    redirect('/client/index.php');
+
+}
+
+if (isset($_GET['reset_contact_portal_mfa'])) {
+
+    // Turn off a contact's two-step sign-in for the client portal - a lost phone
+    validateCSRFToken();
+
+    enforceUserPermission('module_client', 2);
+
+    $contact_id = intval($_GET['reset_contact_portal_mfa']);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id"));
+    $client_id = intval($row['contact_client_id'] ?? 0);
+
+    enforceClientAccess();
+
+    if (!$row || !intval($row['contact_user_id'])) {
+        flashAlert("That contact has no client portal account", 'error');
+        redirect();
+    }
+
+    portalMfaReset(intval($row['contact_user_id']));
+    // Their passkeys count as two-step sign-in, and go too (functions/passkey.php)
+    if (passkeysReady()) {
+        passkeysForget(intval($row['contact_user_id']));
+    }
+    logAudit("Contact", "Edit", "$session_name turned off two-step sign-in for " . escapeSql($row['contact_name']) . " in the client portal", $client_id, $contact_id);
+    portalMailAccountChange($row['contact_email'], $row['contact_name'], 'mfa_off_by_us');
+
+    flashAlert("Two-step sign-in is off for <strong>" . escapeHtml($row['contact_name']) . "</strong> - they sign in with their password alone until they set it up again");
+
+    redirect();
+
+}
+
+if (isset($_POST['send_portal_invites'])) {
+
+    // Invite people to a client's portal - each is emailed a link to join (functions/portal_invite.php)
+    validateCSRFToken();
+
+    enforceUserPermission('module_client', 2);
+
+    $client_id = intval($_POST['client_id'] ?? 0);
+
+    enforceClientAccess();
+
+    $client = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT client_name, client_archived_at FROM clients WHERE client_id = $client_id LIMIT 1"));
+    $back = "contacts.php?client_id=$client_id&role=invites";
+    if (!$client || $client['client_archived_at'] || !portalInvitesReady() || intval($config_client_portal_enable) !== 1) {
+        flashAlert("People can't be invited to this client's portal", 'error');
+        redirect($back);
+    }
+    if (!portalMailReady()) {
+        flashAlert("Outgoing mail isn't set up, so an invite can't be sent", 'error');
+        redirect($back);
+    }
+
+    $parsed = portalInviteParse($_POST['emails'] ?? '');
+    if (!$parsed['people']) {
+        flashAlert($parsed['bad'] ? '<strong>' . escapeHtml($parsed['bad'][0]) . '</strong> is not an email address' : 'Put in an email address to invite', 'error');
+        redirect($back);
+    }
+    if (count($parsed['people']) > PORTAL_INVITE_MAX) {
+        flashAlert('That is ' . count($parsed['people']) . ' addresses - invite up to ' . PORTAL_INVITE_MAX . ' at a time', 'error');
+        redirect($back);
+    }
+
+    $done = portalInviteSend($client_id, $parsed['people'], ['billing' => !empty($_POST['billing']), 'technical' => !empty($_POST['technical'])], ['user_id' => $session_user_id]);
+    $sent = array_merge($done['invited'], $done['resent']);
+    if ($sent) {
+        logAudit("Contact", "Invite", "$session_name invited " . escapeSql(implode(', ', $sent)) . " to the client portal", $client_id);
+    }
+
+    $lines = [];
+    if ($done['invited']) {
+        $lines[] = 'Invited <strong>' . (count($done['invited']) === 1 ? escapeHtml($done['invited'][0]) : count($done['invited']) . ' people') . '</strong> to the portal';
+    }
+    if ($done['resent']) {
+        $lines[] = 'Sent the invite again to <strong>' . (count($done['resent']) === 1 ? escapeHtml($done['resent'][0]) : count($done['resent']) . ' people') . '</strong>, with a new link';
+    }
+    $left_out = $parsed['bad'] ? array_map(function ($bad) { return escapeHtml($bad) . ' (not an email address)'; }, $parsed['bad']) : [];
+    foreach ($done['skipped'] as $email => $why) {
+        $left_out[] = escapeHtml($email) . ' (' . escapeHtml($why) . ')';
+    }
+    if ($left_out) {
+        $lines[] = 'Left out: ' . implode(', ', $left_out);
+    }
+    flashAlert(implode('<br>', $lines), $sent ? ($left_out ? 'warning' : 'success') : 'error');
+
+    redirect($back);
+
+}
+
+if (isset($_GET['resend_portal_invite']) || isset($_GET['cancel_portal_invite'])) {
+
+    // Send an invite that is waiting again - a new link, the old one stops working - or cancel it
+    validateCSRFToken();
+
+    enforceUserPermission('module_client', 2);
+
+    $resend = isset($_GET['resend_portal_invite']);
+    $invite = portalInvitesReady() ? portalInviteRow($resend ? $_GET['resend_portal_invite'] : $_GET['cancel_portal_invite']) : null;
+    $client_id = intval($invite['invite_client_id'] ?? 0);
+
+    enforceClientAccess();
+
+    if (!$invite || $invite['invite_kind'] !== 'invite' || !in_array(portalInviteState($invite), ['pending', 'expired'], true)) {
+        flashAlert("That invite isn't waiting any more - it may have been accepted or cancelled", 'error');
+        redirect();
+    }
+    $email = escapeSql($invite['invite_email']);
+
+    if ($resend) {
+        if (!portalInviteResend($invite['invite_id'], $client_id)) {
+            flashAlert("The invite couldn't be sent - check outgoing mail in Admin > Settings > Mail", 'error');
+            redirect();
+        }
+        logAudit("Contact", "Invite", "$session_name sent the client portal invite to $email again", $client_id);
+        flashAlert("Sent the invite to <strong>" . escapeHtml($invite['invite_email']) . "</strong> again - the link in the last one no longer works");
+        redirect();
+    }
+
+    portalInviteCancel($invite['invite_id'], $client_id);
+    logAudit("Contact", "Cancel", "$session_name cancelled the client portal invite to $email", $client_id);
+    flashAlert("Cancelled the invite to <strong>" . escapeHtml($invite['invite_email']) . "</strong> - its link no longer works");
+    redirect();
+
+}
+
+// "Email bounced" taken off by hand - the address has been fixed at their end (functions/contact_bounce.php)
+if (isset($_GET['clear_contact_bounce'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_client', 2);
+
+    $contact_id = intval($_GET['clear_contact_bounce']);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id"));
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
+    $client_id = intval($row['contact_client_id']);
+    enforceClientAccess();
+
+    contactBounceClear($contact_id);
+
+    logAudit("Contact", "Edit", "$session_name cleared the bounced email mark on contact " . escapeSql($row['contact_name']), $client_id, $contact_id);
+
+    flashAlert("<strong>" . escapeHtml($row['contact_name']) . "</strong>'s email is no longer marked as bouncing");
+
+    redirect();
+
+}
+
+// Out of bulk email, or back in - they asked (functions/contact_unsubscribe.php). Every contact with the address, as their link does
+if (isset($_GET['contact_bulk_email'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_client', 2);
+
+    $contact_id = intval($_GET['contact_id'] ?? 0);
+    $out = $_GET['contact_bulk_email'] === 'out';
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email, contact_client_id FROM contacts WHERE contact_id = $contact_id"));
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
+    $client_id = intval($row['contact_client_id']);
+    enforceClientAccess();
+
+    $changed = contactUnsubscribeSet($row['contact_email'], $out);
+    if ($changed) {
+        logAudit("Contact", "Edit", "$session_name " . ($out ? 'unsubscribed ' : 'subscribed ') . escapeSql($row['contact_name'] . ' (' . $row['contact_email'] . ')') . ($out ? ' from' : ' again to') . " bulk email"
+            . ($changed > 1 ? " - $changed contacts with the address" : ''), $client_id, $contact_id);
+    }
+
+    flashAlert("<strong>" . escapeHtml($row['contact_name']) . "</strong> " . ($out ? "won't get bulk email - ticket emails and invoices still go" : 'gets bulk email again')
+        . ($changed > 1 ? " - and the other " . ($changed - 1) . " contact" . ($changed === 2 ? '' : 's') . " with " . escapeHtml($row['contact_email']) : ''));
 
     redirect();
 
@@ -876,12 +939,17 @@ if (isset($_GET['archive_contact'])) {
     // Get Contact Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);
 
     enforceClientAccess();
 
+    $undo = undoArchiveBefore('contact', $contact_id); // for Undo on the message
     // Archive Contact User
     if ($contact_user_id > 0) {
         mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
@@ -891,7 +959,8 @@ if (isset($_GET['archive_contact'])) {
 
     logAudit("Contact", "Archive", "$session_name archived contact $contact_name", $client_id, $contact_id);
 
-    flashAlert("Contact <strong>$contact_name</strong> has been archived", 'error');
+    flashAlert("Contact <strong>" . stripslashes($contact_name) . "</strong> archived", 'error');
+    undoOfferArchive($undo);
 
     redirect();
 
@@ -908,6 +977,10 @@ if (isset($_GET['restore_contact'])) {
     // Get Contact Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);
@@ -923,7 +996,7 @@ if (isset($_GET['restore_contact'])) {
 
     logAudit("Contact", "Restore", "$session_name restored contact $contact_name", $client_id, $contact_id);
 
-    flashAlert("Contact <strong>$contact_name</strong> Restored");
+    flashAlert("Contact <strong>" . stripslashes($contact_name) . "</strong> restored");
 
     redirect();
 
@@ -940,6 +1013,10 @@ if (isset($_GET['delete_contact'])) {
     // Get Contact Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flashAlert('That contact no longer exists', 'error');
+        redirect();
+    }
     $contact_name = escapeSql($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);
@@ -949,318 +1026,24 @@ if (isset($_GET['delete_contact'])) {
     // Delete User
     if ($contact_user_id > 0) {
         mysqli_query($mysqli,"DELETE FROM users WHERE user_id = $contact_user_id");
+        if (passkeysReady()) {
+            passkeysForget($contact_user_id);
+        }
     }
 
     mysqli_query($mysqli,"DELETE FROM contacts WHERE contact_id = $contact_id");
+    // An agent's contact - no longer theirs (functions/user_contact.php)
+    userContactUnlink([$contact_id]);
 
     logAudit("Contact", "Delete", "$session_name deleted contact $contact_name", $client_id);
 
-    flashAlert("Contact <strong>$contact_name</strong> has been deleted.", 'error');
+    flashAlert("Contact <strong>" . stripslashes($contact_name) . "</strong> deleted", 'error');
 
     redirect();
 
 }
 
-if (isset($_POST['link_contact_to_asset'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $asset_id = intval($_POST['asset_id']);
-    $contact_id = intval($_POST['contact_id']);
-
-    // Get Asset Name and Client ID for logging
-    $sql_asset = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-    $row = mysqli_fetch_assoc($sql_asset);
-    $asset_name = escapeSql($row['asset_name']);
-    $client_id = intval($row['asset_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"UPDATE assets SET asset_contact_id = $contact_id WHERE asset_id = $asset_id");
-
-    logAudit("Asset", "Link", "$session_name linked asset $asset_name to contact $contact_name", $client_id, $asset_id);
-
-    flashAlert("Contact <strong>$contact_name</strong> linked with asset <strong>$asset_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_asset_from_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_id = intval($_GET['contact_id']);
-    $asset_id = intval($_GET['asset_id']);
-
-    // Get asset Name and Client ID for logging
-    $sql_asset = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-    $row = mysqli_fetch_assoc($sql_asset);
-    $asset_name = escapeSql($row['asset_name']);
-    $client_id = intval($row['asset_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"UPDATE assets SET asset_contact_id = 0 WHERE asset_id = $asset_id");
-
-    logAudit("Asset", "Unlink", "$session_name unlinked contact $contact_name from asset $asset_name", $client_id, $asset_id);
-
-    flashAlert("Asset <strong>$asset_name</strong> unlinked from Contact <strong>$contact_name</strong>", 'error');
-
-    redirect();
-
-}
-
-if (isset($_POST['link_software_to_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $software_id = intval($_POST['software_id']);
-    $contact_id = intval($_POST['contact_id']);
-
-    // Get software Name and Client ID for logging
-    $sql_software = mysqli_query($mysqli,"SELECT software_name, software_client_id FROM software WHERE software_id = $software_id");
-    $row = mysqli_fetch_assoc($sql_software);
-    $software_name = escapeSql($row['software_name']);
-    $client_id = intval($row['software_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"INSERT INTO software_contacts SET contact_id = $contact_id, software_id = $software_id");
-
-    logAudit("Software", "Link", "$session_name added software license $software_name to contact $contact_name", $client_id, $software_id);
-
-    flashAlert("Software <strong>$software_name</strong> licensed for contact <strong>$contact_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_software_from_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_id = intval($_GET['contact_id']);
-    $software_id = intval($_GET['software_id']);
-
-    // Get software Name and Client ID for logging
-    $sql_software = mysqli_query($mysqli,"SELECT software_name, software_client_id FROM software WHERE software_id = $software_id");
-    $row = mysqli_fetch_assoc($sql_software);
-    $software_name = escapeSql($row['software_name']);
-    $client_id = intval($row['software_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"DELETE FROM software_contacts WHERE contact_id = $contact_id AND software_id = $software_id");
-
-    logAudit("software", "Unlink", "$session_name removed software license $software_name from contact $contact_name", $client_id, $software_id);
-
-    flashAlert("Removed Software License <strong>$software_name</strong> for Contact <strong>$contact_name</strong>", 'error');
-
-    redirect();
-
-}
-
-if (isset($_POST['link_contact_to_credential'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $credential_id = intval($_POST['credential_id']);
-    $contact_id = intval($_POST['contact_id']);
-
-    // Get credential Name and Client ID for logging
-    $sql_credential = mysqli_query($mysqli,"SELECT credential_name, credential_client_id FROM credentials WHERE credential_id = $credential_id");
-    $row = mysqli_fetch_assoc($sql_credential);
-    $credential_name = escapeSql($row['credential_name']);
-    $client_id = intval($row['credential_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"UPDATE credentials SET credential_contact_id = $contact_id WHERE credential_id = $credential_id");
-
-    logAudit("Asset", "Link", "$session_name linked credential $credential_name to contact $contact_name", $client_id, $credential_id);
-
-    flashAlert("Contact <strong>$contact_name</strong> linked with credential <strong>$credential_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_credential_from_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_id = intval($_GET['contact_id']);
-    $credential_id = intval($_GET['credential_id']);
-
-    // Get credential Name and Client ID for logging
-    $sql_credential = mysqli_query($mysqli,"SELECT credential_name, credential_client_id FROM credentials WHERE credential_id = $credential_id");
-    $row = mysqli_fetch_assoc($sql_credential);
-    $credential_name = escapeSql($row['credential_name']);
-    $client_id = intval($row['credential_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"UPDATE credentials SET credential_contact_id = 0 WHERE credential_id = $credential_id");
-
-    logAudit("Credential", "Unlink", "$session_name unlinked contact $contact_name from credential $credential_name", $client_id, $credential_id);
-
-    flashAlert("Credential <strong>$credential_name</strong> unlinked from Contact <strong>$contact_name</strong>", 'error');
-
-    redirect();
-
-}
-
-if (isset($_POST['link_service_to_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $service_id = intval($_POST['service_id']);
-    $contact_id = intval($_POST['contact_id']);
-
-    // Get service Name and Client ID for logging
-    $sql_service = mysqli_query($mysqli,"SELECT service_name, service_client_id FROM services WHERE service_id = $service_id");
-    $row = mysqli_fetch_assoc($sql_service);
-    $service_name = escapeSql($row['service_name']);
-    $client_id = intval($row['service_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"INSERT INTO service_contacts SET contact_id = $contact_id, service_id = $service_id");
-
-    logAudit("Service", "Link", "$session_name linked contact $contact_name to service $service_name", $client_id, $service_id);
-
-    flashAlert("service <strong>$service_name</strong> linked with contact <strong>$contact_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_service_from_contact'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_id = intval($_GET['contact_id']);
-    $service_id = intval($_GET['service_id']);
-
-    // Get service Name and Client ID for logging
-    $sql_service = mysqli_query($mysqli,"SELECT service_name, service_client_id FROM services WHERE service_id = $service_id");
-    $row = mysqli_fetch_assoc($sql_service);
-    $service_name = escapeSql($row['service_name']);
-    $client_id = intval($row['service_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"DELETE FROM service_contacts WHERE contact_id = $contact_id AND service_id = $service_id");
-
-    logAudit("service", "Unlink", "$session_name unlinked contact $contact_name from service $service_name", $client_id, $service_id);
-
-    flashAlert("Contact <strong>$contact_name</strong> unlinked from service <strong>$service_name</strong>", 'error');
-
-    redirect();
-
-}
-
-if (isset($_POST['link_contact_to_file'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $file_id = intval($_POST['file_id']);
-    $contact_id = intval($_POST['contact_id']);
-
-    // Get file Name and Client ID for logging
-    $sql_file = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql_file);
-    $file_name = escapeSql($row['file_name']);
-    $client_id = intval($row['file_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    // Contact add query
-    mysqli_query($mysqli,"INSERT INTO contact_files SET contact_id = $contact_id, file_id = $file_id");
-
-    logAudit("File", "Link", "$session_name linked contact $contact_name to file $file_name", $client_id, $file_id);
-
-    flashAlert("Contact <strong>$contact_name</strong> linked with File <strong>$file_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_contact_from_file'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $contact_id = intval($_GET['contact_id']);
-    $file_id = intval($_GET['file_id']);
-
-    // Get file Name and Client ID for logging
-    $sql_file = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql_file);
-    $file_name = escapeSql($row['file_name']);
-    $client_id = intval($row['file_client_id']);
-
-    enforceClientAccess();
-
-    // Get Contact Name for logging
-    $contact_name = escapeSql(getFieldById('contacts', $contact_id, 'contact_name'));
-
-    mysqli_query($mysqli,"DELETE FROM contact_files WHERE contact_id = $contact_id AND file_id = $file_id");
-
-    logAudit("File", "Unlink", "$session_name unlinked contact $contact_name from file $file_name", $client_id, $file_id);
-
-    flashAlert("Contact <strong>$contact_name</strong> unlinked from file <strong>$file_name</strong>", 'error');
-
-    redirect();
-
-}
+// Licenses are linked in post/link.php (link_software_to_contact)
 
 if (isExportRequest('export_contacts')) {
 
@@ -1299,7 +1082,7 @@ if (isExportRequest('export_contacts')) {
         if (!empty($_POST['client'])) {
             $filter_client_id = intval($_POST['client']);
             $client_query = "AND (contact_client_id = $filter_client_id)";
-            $filter_summary['Client'] = getFieldById('clients', $filter_client_id, 'client_name');
+            $filter_summary['Client'] = exportClientName($filter_client_id);
         }
 
         $archive_query = $archived ? "(client_archived_at IS NOT NULL OR contact_archived_at IS NOT NULL)" : "(client_archived_at IS NULL AND contact_archived_at IS NULL)";
@@ -1324,8 +1107,8 @@ if (isExportRequest('export_contacts')) {
     // Location Filter
     if (!empty($_POST['location'])) {
         $filter_location_id = intval($_POST['location']);
-        $location_query = "AND (contact_location_id = $filter_location_id)";
-        $filter_summary['Location'] = getFieldById('locations', $filter_location_id, 'location_name');
+        $location_query = "AND contacts.contact_id IN (SELECT contact_id FROM contact_locations WHERE location_id = $filter_location_id)";
+        $filter_summary['Location'] = exportRecordName('locations', $filter_location_id, 'location_name', 'location_client_id');
     } else {
         // Default - any
         $location_query = '';
@@ -1339,16 +1122,16 @@ if (isExportRequest('export_contacts')) {
 
     $sql = mysqli_query(
         $mysqli,
-        "SELECT contacts.*, clients.*, locations.*, users.*
+        "SELECT contacts.*, clients.*, users.*, " . contactLocationNamesSql() . " AS location_name
         FROM contacts
         LEFT JOIN clients ON client_id = contact_client_id
-        LEFT JOIN locations ON location_id = contact_location_id
         LEFT JOIN users ON user_id = contact_user_id
         LEFT JOIN contact_tags ON contact_tags.contact_id = contacts.contact_id
         LEFT JOIN tags ON tags.tag_id = contact_tags.tag_id
         WHERE $archive_query
         $tag_query
-        AND (contact_name LIKE '%$q%' OR contact_title LIKE '%$q%' OR location_name LIKE '%$q%' OR contact_email LIKE '%$q%' OR contact_department LIKE '%$q%' OR contact_phone LIKE '%$q%' OR contact_mobile LIKE '%$q%' OR client_name LIKE '%$q%' OR tag_name LIKE '%$q%')
+        AND (contact_name LIKE '%$q%' OR contact_title LIKE '%$q%' OR contact_email LIKE '%$q%'
+            OR contacts.contact_id IN (SELECT contact_id FROM contact_locations JOIN locations USING (location_id) WHERE location_name LIKE '%$q%')" . contactEmailAltLikeSql($q) . " OR contact_department LIKE '%$q%' OR contact_phone LIKE '%$q%' OR contact_mobile LIKE '%$q%' OR client_name LIKE '%$q%' OR tag_name LIKE '%$q%')
         " . clientScopeSql('contact_client_id') . "
         $client_query
         $location_query
@@ -1357,6 +1140,8 @@ if (isExportRequest('export_contacts')) {
     );
 
     $num_rows = mysqli_num_rows($sql);
+
+    guardExportHasRows($num_rows, 'contacts');
 
     if ($num_rows > 0) {
 
@@ -1373,149 +1158,6 @@ if (isExportRequest('export_contacts')) {
 
     logAudit("Contact", "Export", "$session_name exported $num_rows contact(s) to a " . strtoupper($format) . " file", $client_id);
 
-    exit;
-
-}
-
-if (isset($_POST["import_contacts_csv"])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_client', 2);
-
-    $client_id = intval($_POST['client_id']);
-
-    enforceClientAccess();
-
-    $error = false;
-
-    if (!empty($_FILES["file"]["tmp_name"])) {
-        $file_name = $_FILES["file"]["tmp_name"];
-    } else {
-        flashAlert("Please select a file to upload.", 'error');
-        redirect();
-    }
-
-    //Check file is CSV
-    $file_extension = strtolower(end(explode('.',$_FILES['file']['name'])));
-    $allowed_file_extensions = array('csv');
-    if (in_array($file_extension,$allowed_file_extensions) === false) {
-        $error = true;
-        flashAlert("Bad file extension", 'error');
-    }
-
-    //Check file isn't empty
-    elseif ($_FILES["file"]["size"] < 1) {
-        $error = true;
-        flashAlert("Bad file size (empty?)", 'error');
-    }
-
-    //(Else)Check column count
-    $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
-    if (!$error & count($f_columns) != 8) {
-        $error = true;
-        flashAlert("Bad column count.", 'error');
-    }
-
-    //Else, parse the file
-    if (!$error) {
-        $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
-        $row_count = 0;
-        $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
-            $duplicate_detect = 0;
-            if (isset($column[0])) {
-                $name = escapeSql($column[0]);
-                if (mysqli_num_rows(mysqli_query($mysqli,"SELECT 1 FROM contacts WHERE contact_name = '$name' AND contact_client_id = $client_id")) > 0) {
-                    $duplicate_detect = 1;
-                }
-            }
-            if (isset($column[1])) {
-                $title = escapeSql($column[1]);
-            }
-            if (isset($column[2])) {
-                $department = escapeSql($column[2]);
-            }
-            if (isset($column[3])) {
-                $email = escapeSql($column[3]);
-            }
-            if (isset($column[4])) {
-                $phone = preg_replace("/[^0-9]/", '',$column[4]);
-            }
-            if (isset($column[5])) {
-                $ext = preg_replace("/[^0-9]/", '',$column[5]);
-            }
-            if (isset($column[6])) {
-                $mobile = preg_replace("/[^0-9]/", '',$column[6]);
-            }
-            if (isset($column[7])) {
-                $location = escapeSql($column[7]);
-                $sql_location = mysqli_query($mysqli,"SELECT location_id FROM locations WHERE location_name = '$location' AND location_client_id = $client_id");
-                $row = mysqli_fetch_assoc($sql_location);
-                $location_id = intval($row['location_id']);
-            }
-            // Potentially import the rest in the future?
-
-
-            // Check if duplicate was detected
-            if ($duplicate_detect == 0) {
-                //Add
-                mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_department = '$department', contact_email = '$email', contact_phone = '$phone', contact_extension = '$ext', contact_mobile = '$mobile', contact_location_id = $location_id, contact_client_id = $client_id");
-                $row_count = $row_count + 1;
-            }else{
-                $duplicate_count = $duplicate_count + 1;
-            }
-        }
-        fclose($file);
-
-        logAudit("Contact", "Import", "$session_name imported $row_count contact(s) via CSV file", $client_id);
-
-        flashAlert("$row_count Contact(s) added, $duplicate_count duplicate(s) detected", 'warning');
-
-        redirect();
-
-    }
-    //Check for any errors, if there are notify user and redirect
-    if ($error) {
-        redirect();
-    }
-
-}
-
-if (isset($_GET['download_contacts_csv_template'])) {
-
-    $delimiter = ",";
-    $enclosure = '"';
-    $escape    = '\\';
-    $filename = "Contacts-Template.csv";
-
-    //create a file pointer
-    $f = fopen('php://memory', 'w');
-
-    //set column headers
-    $fields = array(
-        'Full Name           ',
-        'Job Title           ',
-        'Department Name     ',
-        'Email Address       ',
-        'Office Phone        ',
-        'Office Extension    ',
-        'Mobile Phone        ',
-        'Office Location     '
-    );
-    fputcsv($f, $fields, $delimiter, $enclosure, $escape);
-
-    //move back to beginning of file
-    fseek($f, 0);
-
-    //set headers to download file rather than displayed
-    header('Content-Type: text/csv');
-    header('Content-Disposition: attachment; filename="' . $filename . '";');
-
-    //output all remaining data on a file pointer
-    fpassthru($f);
     exit;
 
 }

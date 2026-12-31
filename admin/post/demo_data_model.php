@@ -31,6 +31,7 @@ function demoDataAccounts() {
         ['Operating Checking', 'Day to day business banking - client payments in, bills out', 18500.00],
         ['Business Savings', 'Tax and reserve holding', 42000.00],
         ['Merchant Settlement', 'Card and online payments waiting to be paid out', 0.00],
+        ['Business Visa', 'Company card for subscriptions, supplies and meals', 0.00],
     ];
 }
 
@@ -61,7 +62,7 @@ function demoDataOrgVendors() {
         ['Synology Direct', 'NAS hardware and Active Backup for Business licensing', '425-555-0139', 'synologydirect.example', 'Next business day replacement', 'SYN-2280'],
         ['Proxmox Server Solutions', 'Proxmox VE and Proxmox Backup Server subscriptions', '203-555-0101', 'proxmoxsubs.example', 'Enterprise repository access', 'PVE-5512'],
         ['Nextcloud Hosting Partner', 'Managed Nextcloud instances resold to clients', '203-555-0177', 'ncpartner.example', '4 hour response', 'NC-3390'],
-        ['Cascade Cloud Licensing', 'Microsoft and Google licensing through the partner programme', '877-555-0155', 'cascadelicensing.example', 'Partner support portal', 'CCL-6640'],
+        ['Cascade Cloud Licensing', 'Microsoft and Google licensing through the partner program', '877-555-0155', 'cascadelicensing.example', 'Partner support portal', 'CCL-6640'],
         ['Three Rivers Colocation', 'Rack space, power and transit for the management stack', '412-555-0128', 'threeriverscolo.example', '24/7 hands and eyes', 'TRC-1180'],
         ['Steelworks Business Bank', 'Business banking, merchant services and card settlement', '412-555-0100', 'steelworksbank.example', 'Business hours', 'SBB-0042'],
         ['Alcott and Reyes CPA', 'Bookkeeping, payroll filing and year end accounts', '412-555-0192', 'alcottreyes.example', 'Monthly close', 'ARC-2210'],
@@ -86,12 +87,14 @@ function demoDataSlas() {
 // ------------------------------
 // demoDataTaxes
 // Sales tax on goods lines. Labor is not taxed in this fictional jurisdiction,
-// which is why only hardware lines carry a rate.
+// which is why only hardware lines carry a rate. Name, whole percent,
+// description, registration number, and the parts it is made of.
 // ------------------------------
 function demoDataTaxes() {
     return [
-        ['PA Sales Tax', 6.0],
-        ['Allegheny County Sales Tax', 7.0],
+        ['PA Sales Tax', 6.0, 'Pennsylvania state sales tax', '75520193', []],
+        // The state's part is named as the state's own rate, so Tax Collected adds the two up in one row
+        ['Allegheny County Sales Tax', 7.0, 'Pennsylvania 6% plus the Allegheny County local 1%', '75520193', [['PA Sales Tax', 6.0], ['Allegheny County', 1.0]]],
     ];
 }
 
@@ -133,38 +136,113 @@ function demoCategoryId($mysqli, $name, $type) {
 // whatever the Products starter pack put in. Deliberately a mix - the open
 // source stack is sold as hosting and support rather than licences, which is
 // where the margin on it comes from.
-// name, type, code, price, income category, description
+// name, type, code, price, income category, description, billed (frequency, or
+// frequency:per user), cost, vendor (one of ours), vendor part number, track stock
 // ------------------------------
 function demoDataProducts() {
     return [
         // Hosting - the open source side of the business
-        ['Nextcloud Hosting - Per User', 'service', 'HOST-NC', '6.50', 'Web and Hosting', 'Per user, per month. Managed Nextcloud instance with sync, sharing and mobile access, backed up nightly.'],
-        ['Nextcloud Hosting - Instance', 'service', 'HOST-NCI', '95.00', 'Web and Hosting', 'Per instance, per month. Dedicated Nextcloud instance, updates, monitoring and support.'],
-        ['Web Hosting - Standard', 'service', 'HOST-WEB', '25.00', 'Web and Hosting', 'Per site, per month. Managed hosting with TLS, nightly backup and uptime monitoring.'],
-        ['Web Hosting - Business', 'service', 'HOST-WEBB', '65.00', 'Web and Hosting', 'Per site, per month. Higher resource allocation, staging site and priority restore.'],
-        ['Email Hosting - Per Mailbox', 'service', 'HOST-MAIL', '4.50', 'Web and Hosting', 'Per mailbox, per month. Mail hosting with spam filtering, webmail and mobile sync.'],
-        ['Mail Relay and Filtering', 'service', 'HOST-RELAY', '2.00', 'Web and Hosting', 'Per mailbox, per month. Inbound filtering and outbound relay with reputation monitoring.'],
-        ['Offsite Backup Storage - Self Hosted', 'service', 'HOST-BKP', '0.09', 'Backup', 'Per GB, per month. Encrypted offsite backup storage on our own infrastructure rather than a third party cloud.'],
-        ['Virtual Server Hosting', 'service', 'HOST-VPS', '55.00', 'Cloud Services', 'Per guest, per month. Proxmox hosted virtual server with backup and monitoring.'],
+        ['Nextcloud Hosting - Per User', 'service', 'HOST-NC', '6.50', 'Web and Hosting', 'Per user, per month. Managed Nextcloud instance with sync, sharing and mobile access, backed up nightly.', 'month:contacts', '2.40', 'Nextcloud Hosting Partner', '', 0],
+        ['Nextcloud Hosting - Instance', 'service', 'HOST-NCI', '95.00', 'Web and Hosting', 'Per instance, per month. Dedicated Nextcloud instance, updates, monitoring and support.', 'month', '38.00', 'Nextcloud Hosting Partner', '', 0],
+        ['Web Hosting - Standard', 'service', 'HOST-WEB', '25.00', 'Web and Hosting', 'Per site, per month. Managed hosting with TLS, nightly backup and uptime monitoring.', 'month', '6.00', '', '', 0],
+        ['Web Hosting - Business', 'service', 'HOST-WEBB', '65.00', 'Web and Hosting', 'Per site, per month. Higher resource allocation, staging site and priority restore.', 'month', '14.00', '', '', 0],
+        ['Email Hosting - Per Mailbox', 'service', 'HOST-MAIL', '4.50', 'Web and Hosting', 'Per mailbox, per month. Mail hosting with spam filtering, webmail and mobile sync.', 'month', '1.10', '', '', 0],
+        ['Mail Relay and Filtering', 'service', 'HOST-RELAY', '2.00', 'Web and Hosting', 'Per mailbox, per month. Inbound filtering and outbound relay with reputation monitoring.', 'month', '0.45', '', '', 0],
+        ['Offsite Backup Storage - Self Hosted', 'service', 'HOST-BKP', '0.09', 'Backup', 'Per GB, per month. Encrypted offsite backup storage on our own infrastructure rather than a third party cloud.', 'month', '0.03', '', '', 0],
+        ['Virtual Server Hosting', 'service', 'HOST-VPS', '55.00', 'Cloud Services', 'Per guest, per month. Proxmox hosted virtual server with backup and monitoring.', 'month', '18.00', '', '', 0],
 
         // Open source support and migration work
-        ['Proxmox VE Support', 'service', 'FOSS-PVE', '145.00', 'Managed Services', 'Per host, per month. Proxmox VE monitoring, updates and enterprise repository access.'],
-        ['pfSense Plus Support', 'service', 'FOSS-PF', '65.00', 'Managed Services', 'Per firewall, per month. pfSense Plus subscription, firmware and rule management.'],
-        ['OPNsense Support', 'service', 'FOSS-OPN', '65.00', 'Managed Services', 'Per firewall, per month. OPNsense updates, firmware and rule management.'],
-        ['TrueNAS Support', 'service', 'FOSS-TN', '95.00', 'Managed Services', 'Per array, per month. TrueNAS monitoring, pool health, snapshots and replication.'],
-        ['LibreOffice Migration', 'service', 'FOSS-LO', '145.00', 'Projects', 'Per hour. Template conversion, macro rework and user training when moving off a proprietary office suite.'],
-        ['Linux Desktop Build', 'service', 'FOSS-DSK', '125.00', 'Projects', 'Per machine. Standard Linux desktop build, data migration and handover.'],
-        ['Open Source Stack Review', 'service', 'FOSS-REV', '850.00', 'Consulting', 'Fixed fee. Review of a self hosted stack with a written report and a costed roadmap.'],
+        ['Proxmox VE Support', 'service', 'FOSS-PVE', '145.00', 'Managed Services', 'Per host, per month. Proxmox VE monitoring, updates and enterprise repository access.', 'month', '32.00', 'Proxmox Server Solutions', 'PVE-BASIC-1S', 0],
+        ['pfSense Plus Support', 'service', 'FOSS-PF', '65.00', 'Managed Services', 'Per firewall, per month. pfSense Plus subscription, firmware and rule management.', 'month', '12.00', 'Netgate', 'PFS-PLUS-TAC', 0],
+        ['OPNsense Support', 'service', 'FOSS-OPN', '65.00', 'Managed Services', 'Per firewall, per month. OPNsense updates, firmware and rule management.', 'month', '0.00', '', '', 0],
+        ['TrueNAS Support', 'service', 'FOSS-TN', '95.00', 'Managed Services', 'Per array, per month. TrueNAS monitoring, pool health, snapshots and replication.', 'month', '0.00', '', '', 0],
+        ['LibreOffice Migration', 'service', 'FOSS-LO', '145.00', 'Projects', 'Per hour. Template conversion, macro rework and user training when moving off a proprietary office suite.', '', '0.00', '', '', 0],
+        ['Linux Desktop Build', 'service', 'FOSS-DSK', '125.00', 'Projects', 'Per machine. Standard Linux desktop build, data migration and handover.', '', '0.00', '', '', 0],
+        ['Open Source Stack Review', 'service', 'FOSS-REV', '850.00', 'Consulting', 'Fixed fee. Review of a self hosted stack with a written report and a costed roadmap.', '', '0.00', '', '', 0],
 
         // Corporate licensing and hardware, resold
-        ['Google Workspace Business Standard', 'service', 'LIC-GWBS', '14.00', 'Managed Services', 'Per user, per month. Licence resold and managed.'],
-        ['Synology Active Backup Licence', 'product', 'LIC-SYNAB', '0.00', 'Hardware Sales', 'Included with Synology hardware. Listed so it appears on the quote.'],
-        ['Netgate 6100 MAX Firewall', 'product', 'HW-NG6100', '1245.00', 'Hardware Sales', 'pfSense Plus appliance with three years of support included.'],
-        ['Ubiquiti U6-Pro Access Point', 'product', 'HW-U6PRO', '245.00', 'Hardware Sales', 'Wi-Fi 6 ceiling mounted access point, PoE powered.'],
-        ['Ubiquiti USW-Pro-24-PoE Switch', 'product', 'HW-USW24', '785.00', 'Hardware Sales', '24 port managed PoE switch with SFP+ uplinks.'],
-        ['Synology RS1221+ with Drives', 'product', 'HW-RS1221', '2850.00', 'Hardware Sales', 'Rack NAS populated with NAS rated drives, running Active Backup for Business.'],
-        ['Rack Mount UPS 1500VA', 'product', 'HW-UPS15', '685.00', 'Hardware Sales', 'Rack mount UPS with network management card and graceful shutdown.'],
+        ['Google Workspace Business Standard', 'service', 'LIC-GWBS', '14.00', 'Managed Services', 'Per user, per month. License resold and managed.', 'month:contacts', '11.20', 'Cascade Cloud Licensing', 'GWS-BSTD-FLEX', 0],
+        ['Synology Active Backup License', 'product', 'LIC-SYNAB', '0.00', 'Hardware Sales', 'Included with Synology hardware. Listed so it appears on the quote.', '', '0.00', 'Synology Direct', '', 0],
+        ['Netgate 6100 MAX Firewall', 'product', 'HW-NG6100', '1245.00', 'Hardware Sales', 'pfSense Plus appliance with three years of support included.', '', '935.00', 'Netgate', '6100-MAX', 0, 'Firewall/Router', 'Netgate', '6100 MAX', 36],
+        ['Ubiquiti U6-Pro Access Point', 'product', 'HW-U6PRO', '245.00', 'Hardware Sales', 'Wi-Fi 6 ceiling mounted access point, PoE powered.', '', '179.00', 'Ubiquiti Store', 'U6-Pro', 1, 'Access Point', 'Ubiquiti', 'U6-Pro', 12],
+        ['Ubiquiti USW-Pro-24-PoE Switch', 'product', 'HW-USW24', '785.00', 'Hardware Sales', '24 port managed PoE switch with SFP+ uplinks.', '', '599.00', 'Ubiquiti Store', 'USW-Pro-24-PoE', 0, 'Switch', 'Ubiquiti', 'USW-Pro-24-PoE', 12],
+        ['Synology RS1221+ with Drives', 'product', 'HW-RS1221', '2850.00', 'Hardware Sales', 'Rack NAS populated with NAS rated drives, running Active Backup for Business.', '', '2140.00', 'Synology Direct', 'RS1221+', 0, 'Server', 'Synology', 'RS1221+', 36],
+        ['Rack Mount UPS 1500VA', 'product', 'HW-UPS15', '685.00', 'Hardware Sales', 'Rack mount UPS with network management card and graceful shutdown.', '', '498.00', 'Ridgeline Technology Distribution', 'SMT1500RM2UNC', 1, 'Other', 'APC', 'Smart-UPS SMT1500RM2UNC', 36],
     ];
+}
+
+// ------------------------------
+// demoProductExtras
+// How a demo product is billed, what it costs, who it comes from, whether
+// its stock is tracked and, for hardware, the client asset it becomes - the
+// columns past the description.
+// ------------------------------
+function demoProductExtras($product, $vendors) {
+    [$frequency, $seat] = array_pad(explode(':', (string) ($product[6] ?? '')), 2, '');
+    $extras = [
+        'product_cost' => $product[7] ?? '0.00',
+        'product_track_stock' => intval($product[10] ?? 0),
+    ];
+    if ($frequency !== '') {
+        $extras['product_frequency'] = $frequency;
+    }
+    if ($seat !== '') {
+        $extras['product_seat_source'] = $seat;
+    }
+    if (!empty($product[8]) && isset($vendors[$product[8]])) {
+        $extras['product_vendor_id'] = $vendors[$product[8]];
+    }
+    if (!empty($product[9])) {
+        $extras['product_vendor_part'] = $product[9];
+    }
+    if (!empty($product[11])) {
+        $extras['product_asset_type'] = $product[11];
+        $extras['product_make'] = $product[12] ?? '';
+        $extras['product_model'] = $product[13] ?? '';
+        $extras['product_warranty_months'] = intval($product[14] ?? 0);
+    }
+    return $extras;
+}
+
+// ------------------------------
+// demoDataRenamed
+// What this library wrote before it took US spelling (26.12), so a load and a
+// removal still find what an earlier load made: catalogue lines by code => the
+// name and description they had, and errand purposes now => the purpose then.
+// ------------------------------
+function demoDataRenamed() {
+    return [
+        'products' => [
+            'LIC-GWBS' => ['Google Workspace Business Standard', 'Per user, per month. Licence resold and managed.'],
+            'LIC-SYNAB' => ['Synology Active Backup Licence', 'Included with Synology hardware. Listed so it appears on the quote.'],
+        ],
+        'errands' => ['Bank - deposit checks and cash' => 'Bank - deposit cheques and cash'],
+    ];
+}
+
+// ------------------------------
+// demoProductId
+// The install's line for one of demoDataProducts() - code, name and description
+// all have to match, as now or as they were (demoDataRenamed()). The Products
+// starter pack ships its own catalogue and an install may well sell the same
+// thing under the same code, so nothing weaker is safe at removal time. Edit
+// the description and we leave our line behind rather than risk taking theirs -
+// the harmless direction to fail in. [product_id or 0, whether it is the old one]
+// ------------------------------
+function demoProductId($mysqli, $product) {
+    $versions = [[$product[0], $product[5]]];
+    $old = demoDataRenamed()['products'][$product[2]] ?? null;
+    if ($old) {
+        $versions[] = $old;
+    }
+    foreach ($versions as $n => $version) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT product_id FROM products WHERE product_code = '" . escapeSql($product[2]) . "'
+            AND product_name = '" . escapeSql($version[0]) . "' AND product_description = '" . escapeSql($version[1]) . "' LIMIT 1"));
+        if (!empty($row['product_id'])) {
+            return [intval($row['product_id']), $n > 0];
+        }
+    }
+    return [0, false];
 }
 
 // ------------------------------
@@ -172,22 +250,18 @@ function demoDataProducts() {
 // Matched on the product code, which is what makes a catalogue line ours - a
 // name on its own could easily be something the install already sells.
 // ------------------------------
-function demoEnsureProducts($mysqli, $currency) {
+function demoEnsureProducts($mysqli, $currency, $vendors = []) {
 
     $products = [];
 
     foreach (demoDataProducts() as $product) {
-        $code = escapeSql($product[2]);
-        $name = escapeSql($product[0]);
-        $description = escapeSql($product[5]);
-        // Code, name and description all have to match. The Products starter
-        // pack ships its own catalogue and an install may well sell the same
-        // thing under the same code, so nothing weaker is safe at removal time.
-        // Edit the description and we leave our line behind rather than risk
-        // taking theirs - the harmless direction to fail in.
-        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT product_id FROM products WHERE product_code = '$code' AND product_name = '$name' AND product_description = '$description' LIMIT 1"));
-        if (!empty($row['product_id'])) {
-            $products[$product[0]] = intval($row['product_id']);
+        [$product_id, $was_old] = demoProductId($mysqli, $product);
+        if ($product_id) {
+            // One an earlier load made takes this version's spelling
+            if ($was_old) {
+                mysqli_query($mysqli, "UPDATE products SET product_name = '" . escapeSql($product[0]) . "', product_description = '" . escapeSql($product[5]) . "' WHERE product_id = $product_id");
+            }
+            $products[$product[0]] = $product_id;
             continue;
         }
         $products[$product[0]] = starterInsert($mysqli, 'products', [
@@ -199,7 +273,7 @@ function demoEnsureProducts($mysqli, $currency) {
             'product_description' => $product[5],
             'product_category_id' => demoCategoryId($mysqli, $product[4], 'Income'),
             'product_tax_id' => 0,
-        ]);
+        ] + demoProductExtras($product, $vendors));
     }
 
     return $products;
@@ -329,7 +403,7 @@ function demoIsFuture($date) {
 // How much history a client gets - their whole life with us, capped at the two
 // year window. Newer clients ramp up rather than appearing fully formed.
 function demoClientMonths($profile) {
-    return max(3, min(24, (int)floor($profile['age_days'] / 30)));
+    return max(3, min(24, intval(floor($profile['age_days'] / 30))));
 }
 
 // ------------------------------
@@ -367,6 +441,17 @@ function demoFirstId($mysqli, $table, $id_column, $archived_column = '') {
 
 // Deterministic stand-in for a serial number - same input, same serial, so a
 // reload after a removal does not produce a whole new set of numbers
+/** A 2FA seed that comes out the same on every run - 32 base32 characters from the seed. */
+function demoTotpSeed($seed) {
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bytes = md5('itflow-demo-totp-' . $seed, true) . md5('itflow-demo-totp-2-' . $seed, true);
+    $out = '';
+    for ($i = 0; $i < 32; $i++) {
+        $out .= $alphabet[ord($bytes[$i]) % 32];
+    }
+    return $out;
+}
+
 function demoSerial($seed, $length = 10) {
     return strtoupper(substr(md5('itflow-demo-' . $seed), 0, $length));
 }
@@ -401,12 +486,87 @@ function demoMacAddress($seed) {
 // ------------------------------
 function demoAttachTags($mysqli, $join_table, $join_column, $tag_column, $row_id, $tag_type, $tag_names) {
     foreach ($tag_names as $tag_name) {
-        $tag_name = escapeSql($tag_name);
-        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tag_id FROM tags WHERE tag_name = '$tag_name' AND tag_type = $tag_type LIMIT 1"));
+        // A starter tag loaded under the name it had (starterRenamed()) is the same tag
+        $names = [$tag_name];
+        foreach (starterRenamed('tags') as $old => $new) {
+            if (strpos($old, intval($tag_type) . '|') === 0 && mb_strtolower($new) === mb_strtolower($tag_name)) {
+                $names[] = substr($old, strpos($old, '|') + 1);
+            }
+        }
+        $names_sql = implode(', ', array_map(function ($name) {
+            return "'" . escapeSql($name) . "'";
+        }, $names));
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tag_id FROM tags WHERE tag_name IN ($names_sql) AND tag_type = $tag_type ORDER BY tag_name = '" . escapeSql($tag_name) . "' DESC LIMIT 1"));
         $tag_id = intval($row['tag_id'] ?? 0);
         if ($tag_id) {
             mysqli_query($mysqli, "INSERT INTO $join_table SET $join_column = $row_id, $tag_column = $tag_id");
         }
+    }
+}
+
+// ------------------------------
+// demoVendorTags / demoVendorContacts
+// What kind of vendor each demo vendor is, as Tags starter pack vendor tags,
+// and the people there - the account manager who looks after the account (a
+// name, a direct line and an email at the vendor's domain) and, for some, a
+// support engineer who knows the setup - the same every time it is seeded.
+// ------------------------------
+function demoVendorTags($name, $description, $notes = '', $ours = false) {
+    if ($ours) {
+        $map = [
+            'Distribution' => ['Distributor', 'Hardware'], 'Netgate' => ['Hardware', 'Security'], 'Ubiquiti' => ['Hardware'],
+            'Synology' => ['Hardware'], 'Proxmox' => ['Software'], 'Nextcloud' => ['Cloud', 'Hosting'], 'Licensing' => ['Cloud', 'Distributor'],
+            'Colocation' => ['Hosting'], 'Bank' => ['Professional Services'], 'CPA' => ['Professional Services'],
+            'Insurance' => ['Professional Services'], 'Property' => ['Professional Services'],
+        ];
+        foreach ($map as $match => $tags) {
+            if (stripos($name, $match) !== false) {
+                return $tags;
+            }
+        }
+        return [];
+    }
+    $text = "$name $description";
+    $tags = [];
+    if (preg_match('/internet|fibre|fiber|circuit|broadband|connect|wireless|cable/i', $text)) {
+        $tags[] = 'ISP';
+    }
+    if (preg_match('/phone|telecom|voice/i', $text)) {
+        $tags[] = 'Telecom';
+    }
+    if (!$tags) {
+        $tags[] = 'Line of Business';
+    }
+    if (stripos($notes, 'authorized list') !== false) {
+        $tags[] = 'Authorized Contacts Only';
+    }
+    return $tags;
+}
+
+function demoVendorContacts($mysqli, $vendor_id, $name, $phone, $domain) {
+    $people = ['Dana Whitlock', 'Marcus Feld', 'Priya Raman', 'Owen Castell', 'Jolene Avery', 'Theo Marsh', 'Rosa Delgado', 'Ian Kowalski', 'Hannah Pryce', 'Victor Lund'];
+    $hash = crc32($name);
+    $digits = preg_replace('/[^0-9]/', '', (string) $phone);
+    $line = function ($add) use ($digits) {
+        return $digits !== '' ? substr($digits, 0, -2) . str_pad((string) ((intval(substr($digits, -2)) + $add) % 100), 2, '0', STR_PAD_LEFT) : '';
+    };
+    $person = $people[$hash % count($people)];
+    $contacts = [[$person, 'Account manager', $line(37), '', 1]];
+    if ($hash % 3 === 0) {
+        $engineer = $people[($hash + 3) % count($people)];
+        $contacts[] = [$engineer, 'Support engineer', $digits, (string) (400 + $hash % 90), 0];
+    }
+    foreach ($contacts as [$who, $title, $direct, $extension, $primary]) {
+        starterInsert($mysqli, 'vendor_contacts', [
+            'vendor_contact_name' => $who,
+            'vendor_contact_title' => $title,
+            'vendor_contact_phone_country_code' => '1',
+            'vendor_contact_phone' => $direct,
+            'vendor_contact_extension' => $extension,
+            'vendor_contact_email' => strtolower(str_replace(' ', '.', $who)) . '@' . $domain,
+            'vendor_contact_primary' => $primary,
+            'vendor_contact_vendor_id' => intval($vendor_id),
+        ]);
     }
 }
 
@@ -453,6 +613,7 @@ function demoEnsureAccounts($mysqli, $currency) {
             'account_description' => $account[1],
             'opening_balance' => number_format($account[2], 2, '.', ''),
             'account_currency_code' => $currency,
+            'account_type' => accountTypeGuess($account[0]),
             'account_created_at' => demoMonthDateTime(24, 1, 9, 0),
         ]);
     }
@@ -478,7 +639,6 @@ function demoEnsureOrgVendors($mysqli) {
         $vendors[$vendor[0]] = starterInsert($mysqli, 'vendors', [
             'vendor_name' => $vendor[0],
             'vendor_description' => $vendor[1],
-            'vendor_contact_name' => 'Account Manager',
             'vendor_phone_country_code' => '1',
             'vendor_phone' => $vendor[2],
             'vendor_extension' => (string)(200 + (crc32($vendor[0]) % 90)),
@@ -488,10 +648,12 @@ function demoEnsureOrgVendors($mysqli) {
             'vendor_sla' => $vendor[4],
             'vendor_code' => $vendor[5],
             'vendor_account_number' => $vendor[5],
-            'vendor_notes' => 'Organisation supplier. Purchase orders are raised against this account and reconciled at month end.',
+            'vendor_notes' => 'Organization supplier. Purchase orders are raised against this account and reconciled at month end.',
             'vendor_client_id' => 0,
             'vendor_created_at' => demoMonthDateTime(24, 2, 9, 0),
         ]);
+        demoVendorContacts($mysqli, $vendors[$vendor[0]], $vendor[0], $vendor[2], $vendor[3]);
+        demoAttachTags($mysqli, 'vendor_tags', 'vendor_id', 'tag_id', $vendors[$vendor[0]], 6, demoVendorTags($vendor[0], $vendor[1], '', true));
     }
 
     return $vendors;
@@ -538,8 +700,18 @@ function demoEnsureTaxes($mysqli) {
         $tax_id = starterInsert($mysqli, 'taxes', [
             'tax_name' => $tax[0],
             'tax_percent' => $tax[1],
+            'tax_description' => $tax[2],
+            'tax_registration_number' => $tax[3],
             'tax_created_at' => demoMonthDateTime(24, 3, 9, 0),
         ]);
+        foreach ($tax[4] as $order => $part) {
+            starterInsert($mysqli, 'tax_components', [
+                'component_tax_id' => $tax_id,
+                'component_name' => $part[0],
+                'component_percent' => $part[1],
+                'component_order' => $order + 1,
+            ]);
+        }
         $taxes[$tax[0]] = ['id' => $tax_id, 'percent' => $tax[1]];
     }
 
@@ -566,6 +738,8 @@ function demoDataLoad($mysqli) {
         'projects' => 0,
         'billing' => 0,
         'company' => 0,
+        'kb' => 0,
+        'purchasing' => 0,
         'skipped_credentials' => 0,
     ];
 
@@ -576,8 +750,8 @@ function demoDataLoad($mysqli) {
         'currency' => $currency,
         'accounts' => demoEnsureAccounts($mysqli, $currency),
         'cash_account_id' => demoCashAccountId($mysqli),
-        'org_vendors' => demoEnsureOrgVendors($mysqli),
-        'products' => demoEnsureProducts($mysqli, $currency),
+        'org_vendors' => $org_vendors = demoEnsureOrgVendors($mysqli),
+        'products' => demoEnsureProducts($mysqli, $currency, $org_vendors),
         'calendars' => demoEnsureCalendars($mysqli),
         'slas' => demoEnsureSlas($mysqli),
         'taxes' => demoEnsureTaxes($mysqli),
@@ -612,7 +786,12 @@ function demoDataLoad($mysqli) {
     // install from - and both builders are guarded, so a run that only fills in
     // missing clients does not double anything up.
     demoBuildInternalDiary($mysqli, $context, $counts);
+    // The Knowledge Base - after the clients, as who can read each article, its feedback and the tickets linking to it are theirs
+    demoBuildKnowledgeBase($mysqli, $context, $counts);
     demoBuildCompanyFinancials($mysqli, $context, $counts);
+    // Purchasing - after the company's own costs, which tell they were built from its suppliers' expenses, and before the reconciling, which takes in its bills
+    demoBuildPurchasing($mysqli, $context, $counts);
+    demoReconcileAccounts($mysqli, $context);
 
     if (!$context['vault_open'] && $counts['clients']) {
         $counts['skipped_credentials'] = 1;
@@ -633,9 +812,38 @@ function demoDataRemove($mysqli) {
 
     $clients = demoDataClients($mysqli);
     $org_vendors = demoDataOrgVendorIds($mysqli);
+    $kb_articles = demoKbArticleIds($mysqli);
 
-    if (!$clients && !$org_vendors) {
+    if (!$clients && !$org_vendors && !$kb_articles) {
         return 0;
+    }
+
+    // The Knowledge Base articles - matched on title and summary together - with
+    // their versions, tags, readers and feedback, and the searches that found nothing
+    foreach ($kb_articles as $kb_article_id) {
+        kbArticleDelete($kb_article_id);
+    }
+    if ($kb_articles || $clients) {
+        foreach (demoKbSearchMisses() as $miss) {
+            if ($miss[1] === '') {
+                mysqli_query($mysqli, "DELETE FROM kb_search_misses WHERE kb_search_miss_source = 'public' AND kb_search_miss_client_id = 0 AND kb_search_miss_query = '" . escapeSql($miss[0]) . "'");
+            }
+        }
+    }
+
+    // Purchasing - the purchase orders to our own suppliers, with their lines, deliveries, tracking
+    // (those three go with the PO), history, what they put on the shelf and their bills, then
+    // what is on To Order from those suppliers or for our clients
+    if ($org_vendors) {
+        $vendor_ids = implode(',', array_map('intval', $org_vendors));
+        $po_ids = implode(',', array_map('intval', array_column(mysqli_fetch_all(mysqli_query($mysqli, "SELECT po_id FROM purchase_orders WHERE po_vendor_id IN ($vendor_ids)")), 0))) ?: '0';
+        mysqli_query($mysqli, "DELETE FROM product_stock WHERE stock_id IN (SELECT po_receipt_stock_id FROM po_receipts WHERE po_receipt_po_id IN ($po_ids))");
+        mysqli_query($mysqli, "DELETE FROM expenses WHERE expense_id IN (SELECT po_expense_id FROM purchase_orders WHERE po_id IN ($po_ids))");
+        mysqli_query($mysqli, "DELETE FROM logs WHERE log_type = 'Purchase Order' AND log_entity_id IN ($po_ids)");
+        mysqli_query($mysqli, "DELETE FROM order_items WHERE order_item_id IN (SELECT po_item_order_item_id FROM po_items WHERE po_item_po_id IN ($po_ids))");
+        mysqli_query($mysqli, "DELETE FROM purchase_orders WHERE po_id IN ($po_ids)");
+        mysqli_query($mysqli, "DELETE FROM order_items WHERE order_item_status = 'waiting' AND (order_item_vendor_id IN ($vendor_ids)"
+            . ($clients ? ' OR order_item_client_id IN (' . implode(',', array_map('intval', array_keys($clients))) . ')' : '') . ')');
     }
 
     foreach (array_keys($clients) as $client_id) {
@@ -653,8 +861,9 @@ function demoDataRemove($mysqli) {
             mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_history WHERE ticket_history_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id IN ($ticket_ids)");
-            mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_ticket_id IN ($ticket_ids)");
+            mysqli_query($mysqli, "DELETE FROM ticket_ccs WHERE ticket_cc_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_views WHERE view_ticket_id IN ($ticket_ids)");
+            mysqli_query($mysqli, "DELETE FROM ticket_reads WHERE ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM ticket_attachments WHERE ticket_attachment_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM tasks WHERE task_ticket_id IN ($ticket_ids)");
             mysqli_query($mysqli, "DELETE FROM sla_history WHERE sla_history_ticket_id IN ($ticket_ids)");
@@ -682,6 +891,7 @@ function demoDataRemove($mysqli) {
         $sql = mysqli_query($mysqli, "SELECT quote_id FROM quotes WHERE quote_client_id = $client_id");
         while ($row = mysqli_fetch_assoc($sql)) {
             $quote_id = intval($row['quote_id']);
+            quoteImagesDeleteFor("item_quote_id = $quote_id");
             mysqli_query($mysqli, "DELETE FROM quote_items WHERE item_quote_id = $quote_id");
             mysqli_query($mysqli, "DELETE FROM history WHERE history_quote_id = $quote_id");
         }
@@ -733,6 +943,7 @@ function demoDataRemove($mysqli) {
             mysqli_query($mysqli, "DELETE FROM contact_credentials WHERE contact_id = $contact_id");
             mysqli_query($mysqli, "DELETE FROM contact_documents WHERE contact_id = $contact_id");
             mysqli_query($mysqli, "DELETE FROM contact_files WHERE contact_id = $contact_id");
+            mysqli_query($mysqli, "DELETE FROM contact_locations WHERE contact_id = $contact_id");
             mysqli_query($mysqli, "DELETE FROM service_contacts WHERE contact_id = $contact_id");
             mysqli_query($mysqli, "DELETE FROM software_contacts WHERE contact_id = $contact_id");
         }
@@ -752,6 +963,8 @@ function demoDataRemove($mysqli) {
         while ($row = mysqli_fetch_assoc($sql)) {
             $location_id = intval($row['location_id']);
             mysqli_query($mysqli, "DELETE FROM location_tags WHERE location_id = $location_id");
+            mysqli_query($mysqli, "DELETE FROM location_documents WHERE location_id = $location_id");
+            mysqli_query($mysqli, "DELETE FROM location_files WHERE location_id = $location_id");
         }
         mysqli_query($mysqli, "DELETE FROM locations WHERE location_client_id = $client_id");
 
@@ -794,6 +1007,9 @@ function demoDataRemove($mysqli) {
         mysqli_query($mysqli, "DELETE FROM certificates WHERE certificate_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM domains WHERE domain_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM networks WHERE network_client_id = $client_id");
+        if (projectPhasesReady()) {
+            mysqli_query($mysqli, "DELETE FROM project_phases WHERE project_phase_project_id IN (SELECT project_id FROM projects WHERE project_client_id = $client_id)");
+        }
         mysqli_query($mysqli, "DELETE FROM projects WHERE project_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM contracts WHERE contract_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM client_notes WHERE client_note_client_id = $client_id");
@@ -804,10 +1020,13 @@ function demoDataRemove($mysqli) {
         }
         mysqli_query($mysqli, "DELETE FROM calendar_events WHERE event_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM shared_items WHERE item_client_id = $client_id");
-        mysqli_query($mysqli, "DELETE FROM sla_assignments WHERE sla_assignment_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM logs WHERE log_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM notifications WHERE notification_client_id = $client_id");
         mysqli_query($mysqli, "DELETE FROM client_tags WHERE client_id = $client_id");
+        if (demoKbTablesReady($mysqli)) {
+            mysqli_query($mysqli, "DELETE FROM kb_search_misses WHERE kb_search_miss_client_id = $client_id");
+            mysqli_query($mysqli, "DELETE FROM kb_article_feedback WHERE kb_article_feedback_client_id = $client_id");
+        }
         mysqli_query($mysqli, "DELETE FROM clients WHERE client_id = $client_id");
 
         // Never leave the company's own-client designation pointing at a client that is gone
@@ -882,6 +1101,11 @@ function demoDataRemove($mysqli) {
             mysqli_query($mysqli, "DELETE FROM transfers WHERE transfer_id = $transfer_id");
         }
 
+        // The company's other income - rebates, interest and referral fees on our accounts
+        mysqli_query($mysqli, "DELETE FROM revenues WHERE revenue_client_id = 0 AND revenue_account_id IN ($owned_ids)
+            AND (revenue_reference LIKE 'RBT-%' OR revenue_reference LIKE 'INT-%' OR revenue_reference LIKE 'REF-%')
+            AND NOT EXISTS (SELECT 1 FROM transfers WHERE transfer_revenue_id = revenue_id)");
+
     }
 
     // The transfer categories are ours - the Categories pack has no equivalent.
@@ -925,21 +1149,19 @@ function demoDataRemove($mysqli) {
     // Catalogue lines and calendars, matched the same conservative way - the
     // product code has to be ours, and a calendar only goes when it is empty
     foreach (demoDataProducts() as $product) {
-        $code = escapeSql($product[2]);
-        $name = escapeSql($product[0]);
-        $description = escapeSql($product[5]);
-        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT product_id FROM products WHERE product_code = '$code' AND product_name = '$name' AND product_description = '$description' LIMIT 1"));
-        $product_id = intval($row['product_id'] ?? 0);
+        $product_id = demoProductId($mysqli, $product)[0];
         if (!$product_id) {
             continue;
         }
         $in_use = 0;
-        foreach (['invoice_items', 'quote_items', 'recurring_invoice_items'] as $table) {
-            $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE item_product_id = $product_id"));
+        foreach (['invoice_items' => 'item_product_id', 'quote_items' => 'item_product_id', 'recurring_invoice_items' => 'item_product_id',
+            'po_items' => 'po_item_product_id', 'order_items' => 'order_item_product_id'] as $table => $column) {
+            $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE $column = $product_id"));
             $in_use = $in_use + intval($row['total'] ?? 0);
         }
         if (!$in_use) {
             mysqli_query($mysqli, "DELETE FROM product_stock WHERE stock_product_id = $product_id");
+            mysqli_query($mysqli, "DELETE FROM product_prices WHERE price_product_id = $product_id");
             mysqli_query($mysqli, "DELETE FROM products WHERE product_id = $product_id");
         }
     }
@@ -967,9 +1189,28 @@ function demoDataRemove($mysqli) {
     // Our own unbilled running around, matched on the exact purposes we wrote.
     // Anything else with no client against it belongs to whoever logged it.
     foreach (demoDataErrands() as $errand) {
-        $purpose = escapeSql($errand[0]);
         $destination = escapeSql($errand[1]);
-        mysqli_query($mysqli, "DELETE FROM trips WHERE trip_client_id = 0 AND trip_source = 'Office' AND trip_purpose = '$purpose' AND trip_destination = '$destination'");
+        // As it is written now, and as an earlier load wrote it (demoDataRenamed())
+        $purposes = array_unique([$errand[0], demoDataRenamed()['errands'][$errand[0]] ?? $errand[0]]);
+        foreach ($purposes as $purpose) {
+            $purpose = escapeSql($purpose);
+            mysqli_query($mysqli, "DELETE FROM trips WHERE trip_client_id = 0 AND trip_source = 'Office' AND trip_purpose = '$purpose' AND trip_destination = '$destination'");
+        }
+    }
+
+    // The statements reconciled on our accounts go with the demo - their lines
+    // are mostly gone, and any left are free to change again
+    foreach (demoDataAccounts() as $account) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT account_id FROM accounts WHERE account_name = '" . escapeSql($account[0]) . "' AND account_description = '" . escapeSql($account[1]) . "' LIMIT 1"));
+        $account_id = intval($row['account_id'] ?? 0);
+        if (!$account_id) {
+            continue;
+        }
+        foreach (['payments' => 'payment', 'revenues' => 'revenue', 'expenses' => 'expense'] as $table => $prefix) {
+            mysqli_query($mysqli, "UPDATE $table SET {$prefix}_reconciliation_id = NULL
+                WHERE {$prefix}_reconciliation_id IN (SELECT reconciliation_id FROM account_reconciliations WHERE reconciliation_account_id = $account_id)");
+        }
+        mysqli_query($mysqli, "DELETE FROM account_reconciliations WHERE reconciliation_account_id = $account_id");
     }
 
     // Accounts, SLAs and tax rates are shared company config, so each one only
@@ -1007,6 +1248,11 @@ function demoDataRemove($mysqli) {
             $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE $column = $sla_id"));
             $in_use = $in_use + intval($row['total'] ?? 0);
         }
+        // Or set by a contract or contract template of the install's own - the demo's went with its clients
+        foreach (['contracts' => 'contract_sla_', 'contract_templates' => 'contract_template_sla_'] as $table => $prefix) {
+            $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE {$prefix}low_id = $sla_id OR {$prefix}medium_id = $sla_id OR {$prefix}high_id = $sla_id OR {$prefix}urgent_id = $sla_id"));
+            $in_use = $in_use + intval($row['total'] ?? 0);
+        }
         if (!$in_use) {
             mysqli_query($mysqli, "DELETE FROM slas WHERE sla_id = $sla_id");
         }
@@ -1025,8 +1271,14 @@ function demoDataRemove($mysqli) {
             $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE $column = $tax_id"));
             $in_use = $in_use + intval($row['total'] ?? 0);
         }
+        foreach (['clients' => 'client_default_tax_id'] as $table => $column) {
+            $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total FROM $table WHERE $column = $tax_id"));
+            $in_use = $in_use + intval($row['total'] ?? 0);
+        }
         if (!$in_use) {
+            mysqli_query($mysqli, "DELETE FROM tax_components WHERE component_tax_id = $tax_id");
             mysqli_query($mysqli, "DELETE FROM taxes WHERE tax_id = $tax_id");
+            mysqli_query($mysqli, "UPDATE settings SET config_tax_default_id = 0 WHERE config_tax_default_id = $tax_id");
         }
     }
 
@@ -1045,16 +1297,16 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
     $user_id = $context['user_id'];
     $months = demoClientMonths($profile);
 
-    $client_id = starterInsert($mysqli, 'clients', [
+    $client_id = starterInsert($mysqli, 'clients', array_merge([
         'client_name' => $profile['name'],
         'client_type' => $profile['type'],
         'client_website' => 'https://www.' . $profile['domain'],
         'client_referral' => $profile['referral'],
-        'client_rate' => $profile['rate'],
         'client_currency_code' => $currency,
-        'client_net_terms' => $profile['net_terms'],
         'client_abbreviation' => $profile['abbreviation'],
         'client_tax_id_number' => '82-' . demoSerial($profile['abbreviation'] . 'ein', 7),
+        // The rate where it is
+        'client_default_tax_id' => intval($context['taxes'][$profile['tax']]['id'] ?? 0),
         'client_lead' => $profile['lead'],
         'client_favorite' => $profile['favorite'],
         'client_notes' => $profile['notes'],
@@ -1062,20 +1314,17 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
         // first - a client record cannot postdate its own opening invoice
         'client_created_at' => demoMonthDateTime($months, 1, 9, 14),
         'client_accessed_at' => demoDateTime($index % 5, 11, 20),
-    ]);
+    ], billingClientLegacyFields(), !empty($profile['tax_exempt']) ? [
+        // Or exempt on a certificate - a church, a school
+        'client_tax_exempt' => 1,
+        'client_tax_exempt_number' => $profile['tax_exempt'][0],
+        'client_tax_exempt_expires' => date('Y-m-d', strtotime($profile['tax_exempt'][1])),
+    ] : []));
 
     demoAttachTags($mysqli, 'client_tags', 'client_id', 'tag_id', $client_id, 1, $profile['tags']);
 
-    // Response targets, by priority
-    foreach ($profile['slas'] as $priority => $sla_name) {
-        if (isset($context['slas'][$sla_name])) {
-            starterInsert($mysqli, 'sla_assignments', [
-                'sla_assignment_client_id' => $client_id,
-                'sla_assignment_priority' => $priority,
-                'sla_assignment_sla_id' => $context['slas'][$sla_name]['id'],
-            ]);
-        }
-    }
+    // Its hourly rate, net terms and response targets - a client's come from its contract
+    demoBuildContract($mysqli, $profile, $client_id, $months, $context);
 
     // Locations
     $location_ids = [];
@@ -1123,17 +1372,22 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
             'contact_billing' => $person[4],
             'contact_technical' => $person[5],
             'contact_notes' => $person[6],
-            'contact_location_id' => $primary_location_id,
             'contact_client_id' => $client_id,
             'contact_created_at' => demoMonthDateTime($months, 3 + $person_index, 10, 5),
             'contact_accessed_at' => demoDateTime(($index + $person_index) % 9, 14, 30),
         ]);
         $contact_ids[] = $contact_id;
+        demoLink($mysqli, 'contact_locations', 'contact_id', $contact_id, 'location_id', $primary_location_id);
         demoAttachTags($mysqli, 'contact_tags', 'contact_id', 'tag_id', $contact_id, 3, $person[7]);
         $counts['contacts']++;
     }
     $primary_contact_id = $contact_ids[0] ?? 0;
     $technical_contact_id = $contact_ids[2] ?? $primary_contact_id;
+
+    // Who to ask for at the main site - the technical contact
+    if ($primary_location_id && $technical_contact_id) {
+        mysqli_query($mysqli, "UPDATE locations SET location_contact_id = " . intval($technical_contact_id) . " WHERE location_id = " . intval($primary_location_id));
+    }
 
     // Notes on the account and on the technical contact
     starterInsert($mysqli, 'client_notes', [
@@ -1163,10 +1417,9 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
     // The client's own vendors - who they buy their line of business kit from
     $vendor_ids = [];
     foreach ($profile['vendors'] as $vendor_index => $vendor) {
-        $vendor_ids[] = starterInsert($mysqli, 'vendors', [
+        $vendor_id = starterInsert($mysqli, 'vendors', [
             'vendor_name' => $vendor[0],
             'vendor_description' => $vendor[1],
-            'vendor_contact_name' => 'Business Support',
             'vendor_phone_country_code' => '1',
             'vendor_phone' => $vendor[2],
             'vendor_email' => 'support@' . $vendor[3],
@@ -1176,9 +1429,13 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
             'vendor_code' => demoSerial($profile['abbreviation'] . $vendor[0], 6),
             'vendor_account_number' => demoSerial($profile['abbreviation'] . 'acct' . $vendor_index, 8),
             'vendor_notes' => $vendor[5],
+            'vendor_favorite' => $vendor_index === 0 ? 1 : 0,
             'vendor_client_id' => $client_id,
             'vendor_created_at' => demoMonthDateTime($months, 5, 13, 0),
         ]);
+        demoVendorContacts($mysqli, $vendor_id, $vendor[0], $vendor[2], $vendor[3]);
+        demoAttachTags($mysqli, 'vendor_tags', 'vendor_id', 'tag_id', $vendor_id, 6, demoVendorTags($vendor[0], $vendor[1], $vendor[5]));
+        $vendor_ids[] = $vendor_id;
         $counts['documentation']++;
     }
     $primary_vendor_id = $vendor_ids[0] ?? 0;
@@ -1189,9 +1446,9 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
         $network_ids[$network[0]] = starterInsert($mysqli, 'networks', [
             'network_name' => $network[0],
             'network_description' => $network[1],
+            'network_type' => $network[9] ?? networkGuessType($network[0], $network[1]),
             'network_vlan' => $network[2],
             'network' => $network[3],
-            'network_subnet' => '24',
             'network_gateway' => $network[4],
             'network_primary_dns' => $network[5],
             'network_secondary_dns' => $network[6],
@@ -1206,45 +1463,101 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
     }
     $primary_network_id = reset($network_ids) ?: 0;
 
+    // The internet connection, from the client's ISP - a /29 of public
+    // addresses (documentation range), the provider's router on the first
+    $wan = null;
+    $fleet = $profile['fleet'] ?? [];
+    foreach ($profile['vendors'] as $vendor_index => $vendor) {
+        if (!empty($fleet['Firewall/Router']) && preg_match('/internet|fibre|fiber|circuit|broadband|connect|cable/i', $vendor[0] . ' ' . $vendor[1])) {
+            $block = '203.0.113.' . (($index % 32) * 8);
+            $wan = ['base' => substr($block, 0, strrpos($block, '.')), 'first' => ($index % 32) * 8 + 1, 'vendor' => $vendor[0]];
+            $network_ids['Internet'] = starterInsert($mysqli, 'networks', [
+                'network_name' => 'Internet - ' . $vendor[0],
+                'network_description' => $vendor[1],
+                'network_type' => 'WAN',
+                'network' => $block . '/29',
+                'network_gateway' => $wan['base'] . '.' . $wan['first'],
+                'network_primary_dns' => '1.1.1.1',
+                'network_secondary_dns' => '8.8.8.8',
+                'network_dhcp_range' => '',
+                'network_notes' => 'Five usable static addresses. The first is the provider\'s router; the firewall WAN has the next one. Call the provider with the account number before touching the router.',
+                'network_location_id' => $primary_location_id,
+                'network_vendor_id' => $vendor_ids[$vendor_index] ?? 0,
+                'network_client_id' => $client_id,
+                'network_created_at' => demoMonthDateTime($months, 6, 14, 20),
+                'network_accessed_at' => demoDateTime($index % 13, 10, 5),
+            ]);
+            $counts['documentation']++;
+            break;
+        }
+    }
+
     // Assets, and the rack the infrastructure sits in
     $assets = demoBuildAssets($mysqli, $profile, $index, $client_id, $primary_location_id, $contact_ids, $primary_vendor_id, $network_ids, $months, $user_id, $counts);
     demoBuildRack($mysqli, $profile, $client_id, $primary_location_id, $assets, $months, $counts);
     demoBuildNetworkIps($mysqli, $profile, $assets, $network_ids, $counts);
     demoBuildPatchPanel($mysqli, $profile, $assets, $network_ids, $months, $counts);
+    demoBuildWan($mysqli, $profile, $assets, $network_ids, $wan, $months, $counts);
 
-    // Domain, DNS and the certificate on it
+    // Domain, DNS and the certificate on it. Half renew by themselves; the
+    // email records vary so the Email checks have something to say - DMARC
+    // enforced, monitoring only, or missing
+    $domain_auto_renew = $index % 2;
+    $domain_m365 = strpos($profile['mail_servers'], 'google') === false;
     $domain_id = starterInsert($mysqli, 'domains', [
         'domain_name' => $profile['domain'],
         'domain_description' => 'Primary domain - website and email',
         'domain_expire' => demoDate(-1 * (60 + ($index * 21))),
+        'domain_auto_renew' => $domain_auto_renew,
         'domain_ip' => '203.0.113.' . (10 + $index),
-        'domain_name_servers' => 'ns1.' . $profile['dns_host'] . ', ns2.' . $profile['dns_host'],
-        'domain_raw_whois' => 'Registrar: Harbour Registrar Services. Status: clientTransferProhibited. Registrant: ' . $profile['name'] . '.',
-        'domain_mail_servers' => $profile['mail_servers'],
+        'domain_name_servers' => 'ns1.' . $profile['dns_host'] . "\nns2." . $profile['dns_host'],
+        'domain_raw_whois' => "Registrar: Harbor Registrar Services\nRegistered: " . demoDate(365 * (6 + $index % 9) + $index * 11) . "\nExpires: " . demoDate(-1 * (60 + ($index * 21))) . "\nStatus: client transfer prohibited\nNameservers: ns1." . $profile['dns_host'] . ', ns2.' . $profile['dns_host'],
+        'domain_mail_servers' => '0 ' . $profile['mail_servers'],
+        'domain_dmarc' => [0 => 'v=DMARC1; p=reject; rua=mailto:dmarc@' . $profile['domain'], 1 => 'v=DMARC1; p=none; rua=mailto:dmarc@' . $profile['domain'], 2 => ''][$index % 3],
+        'domain_dkim' => $index % 4 === 3 ? '' : ($domain_m365 ? "selector1\nselector2" : 'google'),
+        'domain_refreshed_at' => demoDateTime(1 + $index % 6, 4, 0),
         // These three are vendor IDs, not names - who hosts the site, who runs
         // DNS, and who the mail lands with
         'domain_webhost' => intval($profile['build'] === 1 ? ($context['org_vendors']['Nextcloud Hosting Partner'] ?? 0) : $primary_vendor_id),
         'domain_dnshost' => intval($primary_vendor_id),
         'domain_mailhost' => intval($context['org_vendors']['Cascade Cloud Licensing'] ?? 0),
-        'domain_txt' => 'v=spf1 include:' . $profile['dns_host'] . ' -all',
-        'domain_notes' => 'Registrar login is held in the credential vault. Renewal is set to manual so it cannot lapse without a ticket.',
+        'domain_txt' => 'v=spf1 include:' . $profile['dns_host'] . ' -all' . ($domain_m365 ? "\nMS=ms" . substr(demoSerial($profile['domain'], 8), 0, 8) : "\ngoogle-site-verification=" . strtolower(demoSerial($profile['domain'], 20))),
+        'domain_notes' => 'Registrar login is held in the credential vault. ' . ($domain_auto_renew ? 'Auto-renew is on and charged to the card on file - check it before the card expires.' : 'Renewal is set to manual so it cannot lapse without a ticket.'),
         'domain_registrar' => $primary_vendor_id,
         'domain_client_id' => $client_id,
         'domain_created_at' => demoMonthDateTime($months, 7, 9, 45),
         'domain_accessed_at' => demoDateTime($index % 13, 15, 5),
     ]);
 
-    $certificate_id = starterInsert($mysqli, 'certificates', [
-        'certificate_name' => 'www.' . $profile['domain'],
-        'certificate_description' => $profile['cert_issuer'] === "Let's Encrypt" ? 'Public website certificate, renewed automatically by the reverse proxy' : 'Public website certificate, renewed manually at expiry',
-        'certificate_domain' => 'www.' . $profile['domain'],
-        'certificate_issued_by' => $profile['cert_issuer'],
-        'certificate_expire' => demoDate(-1 * (20 + ($index * 9))),
-        'certificate_domain_id' => $domain_id,
-        'certificate_client_id' => $client_id,
-        'certificate_created_at' => demoMonthDateTime($months, 7, 9, 50),
-    ]);
-    $counts['documentation'] += 2;
+    demoAttachTags($mysqli, 'domain_tags', 'domain_id', 'tag_id', $domain_id, 7, ['Primary', 'Managed DNS']);
+
+    // Every third client also keeps a campaign domain nobody remembers - parked,
+    // no mail, and close to lapsing or already lapsed
+    if ($index % 3 === 0) {
+        $campaign_days = $index % 2 ? -12 : 20;
+        $campaign_domain_id = starterInsert($mysqli, 'domains', [
+            'domain_name' => 'get' . $profile['domain'],
+            'domain_description' => 'Old campaign domain - forwards to the main site',
+            'domain_expire' => demoDate(-1 * $campaign_days),
+            'domain_auto_renew' => 0,
+            'domain_ip' => '203.0.113.' . (10 + $index),
+            'domain_name_servers' => 'ns1.' . $profile['dns_host'] . "\nns2." . $profile['dns_host'],
+            'domain_txt' => 'v=spf1 -all',
+            'domain_dmarc' => 'v=DMARC1; p=reject',
+            'domain_raw_whois' => "Registrar: Harbor Registrar Services\nRegistered: " . demoDate(365 * 3 + $index) . "\nStatus: client transfer prohibited",
+            'domain_notes' => 'Ask the client whether to keep it before it renews.',
+            'domain_registrar' => $primary_vendor_id,
+            'domain_dnshost' => intval($primary_vendor_id),
+            'domain_client_id' => $client_id,
+            'domain_created_at' => demoMonthDateTime($months, 7, 10, 5),
+            'domain_refreshed_at' => demoDateTime(2 + $index % 5, 4, 0),
+        ]);
+        demoAttachTags($mysqli, 'domain_tags', 'domain_id', 'tag_id', $campaign_domain_id, 7, ['Parked', 'Marketing']);
+        $counts['documentation']++;
+    }
+
+    $certificate_id = demoBuildCertificates($mysqli, $profile, $index, $client_id, $domain_id, $months, $counts);
+    $counts['documentation']++;
 
     // The renewals behind them. Both tables cascade off their parent, so the
     // client purge takes these with the domain and the certificate.
@@ -1262,13 +1575,6 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
         'domain_history_domain_id' => $domain_id,
         'domain_history_modified_at' => demoMonthDateTime(max(1, min(9, $months)), 6, 15, 40),
     ]);
-    starterInsert($mysqli, 'certificate_history', [
-        'certificate_history_column' => 'certificate_expire',
-        'certificate_history_old_value' => demoMonthDate(3, 20),
-        'certificate_history_new_value' => demoDate(-1 * (20 + ($index * 9))),
-        'certificate_history_certificate_id' => $certificate_id,
-        'certificate_history_modified_at' => demoMonthDateTime(3, 20, 4, 15),
-    ]);
 
     // Credentials - only when the vault actually opened for this session
     $credential_ids = [];
@@ -1282,9 +1588,12 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
                 'credential_password' => encryptCredentialEntry(demoSerial($profile['abbreviation'] . $credential[0], 14) . '!aA1'),
                 'credential_note' => $credential[4],
                 'credential_favorite' => $credential[6],
+                // A 2FA seed on the logins that have one, so the codes count down like the real thing
+                'credential_otp_secret' => !empty($credential[7]) ? (string) credentialOtpEncrypt(demoTotpSeed($profile['abbreviation'] . $credential[0])) : '',
                 'credential_client_id' => $client_id,
                 'credential_created_at' => demoMonthDateTime($months, 8, 16, 10),
-                'credential_password_changed_at' => demoMonthDateTime(max(0, min(4, $months)), 8, 16, 10),
+                // Some changed lately, some due, one well over a year - never before the client was taken on
+                'credential_password_changed_at' => demoDateTime(min($credential[8] ?? 30, max(0, $months * 30 - 10)), 16, 10),
                 'credential_accessed_at' => demoDateTime(($index + 2) % 15, 11, 30),
             ]);
             $credential_ids[$credential[0]] = $credential_id;
@@ -1312,6 +1621,7 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
         ], ['document_content', 'document_content_raw']);
         $document_ids[] = $document_id;
         $counts['documentation']++;
+        demoAttachTags($mysqli, 'document_tags', 'document_id', 'tag_id', $document_id, 11, $document_index === 0 ? ['Runbook'] : ($document[3] ? ['Client-facing'] : ['Procedure']));
 
         // The runbook has been revised at least once since it was written
         if ($document_index === 0 && $written_months_ago > 2) {
@@ -1327,9 +1637,16 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
     }
     $runbook_id = $document_ids[0] ?? 0;
 
-    // Services, linked to the kit and credentials that actually run them
-    foreach ($profile['services'] as $service) {
+    // The site runbook belongs to the main site too
+    demoLink($mysqli, 'location_documents', 'location_id', $primary_location_id, 'document_id', $runbook_id);
 
+    // Services, linked to the kit and credentials that actually run them. The
+    // important ones are reviewed every six months, the rest yearly - last
+    // reviewed at different times, so a few are due and one or two are late
+    foreach ($profile['services'] as $service_index => $service) {
+
+        $review_months = $service[3] === 'High' ? 6 : 12;
+        $reviewed_days_ago = 20 + (($index * 37 + $service_index * 71) % ($review_months * 30));
         $service_id = starterInsert($mysqli, 'services', [
             'service_name' => $service[0],
             'service_description' => $service[1],
@@ -1337,12 +1654,15 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
             'service_importance' => $service[3],
             'service_backup' => $service[4],
             'service_notes' => $service[5],
-            'service_review_due' => demoDate(-1 * (90 + ($index * 5))),
+            'service_review_interval' => $review_months,
+            'service_reviewed_at' => demoDateTime($reviewed_days_ago, 14, 30),
+            'service_review_due' => demoDate($reviewed_days_ago - $review_months * 30),
             'service_client_id' => $client_id,
             'service_created_at' => demoMonthDateTime($months, 9, 10, 30),
             'service_accessed_at' => demoDateTime($index % 12, 16, 20),
         ]);
         $counts['documentation']++;
+        demoAttachTags($mysqli, 'service_tags', 'service_id', 'tag_id', $service_id, 9, in_array($service[2], ['Email', 'Web'], true) ? ['Managed', 'Cloud'] : ['Managed']);
 
         // Link it to the assets whose type it runs on
         foreach ($assets as $asset) {
@@ -1389,6 +1709,7 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
 
         $software_id = starterInsert($mysqli, 'software', $software_fields);
         $counts['documentation']++;
+        demoAttachTags($mysqli, 'software_tags', 'software_id', 'tag_id', $software_id, 8, $software[4] === 'Subscription' ? ['We Resell', 'Core Stack'] : []);
 
         // Open source software has no key to hold
         if ($software[4] !== 'Open Source') {
@@ -1431,7 +1752,7 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
     }
 
     // Support and billing
-    $projects = demoBuildProjects($mysqli, $profile, $index, $client_id, $months, $counts);
+    $projects = demoBuildProjects($mysqli, $profile, $index, $client_id, $months, $counts, $primary_contact_id);
     demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $assets, $primary_location_id, $projects, $vendor_ids, $months, $context, $counts);
     demoBuildBilling($mysqli, $profile, $index, $client_id, $primary_vendor_id, $months, $context, $counts);
 
@@ -1454,43 +1775,67 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
                 'event_client_id' => $client_id,
                 'event_location_id' => $primary_location_id,
                 'event_calendar_id' => $onsite_calendar_id,
+                'event_created_by' => $context['user_id'],
                 'event_created_at' => demoDateTime($days_ago + 10, 9, 0),
             ]);
 
-            // Whoever is meeting us on site
-            if ($technical_contact_id) {
-                // attendee_invitation_status is a tinyint nothing in the app
-                // reads or writes yet, so it is left on its default rather than
-                // guessing at a meaning for it
+            // The agent going, and whoever is meeting us on site - who was sent
+            // the invitation when the visit was booked
+            if ($context['user_id']) {
                 starterInsert($mysqli, 'calendar_event_attendees', [
-                    'attendee_name' => $profile['people'][2][0] ?? $profile['people'][0][0],
-                    'attendee_email' => demoContactEmail($profile['people'][2][0] ?? $profile['people'][0][0], $profile['domain']),
+                    'attendee_user_id' => $context['user_id'],
+                    'attendee_event_id' => $event_id,
+                    'attendee_created_at' => demoDateTime($days_ago + 10, 9, 0),
+                ]);
+            }
+            if ($technical_contact_id) {
+                starterInsert($mysqli, 'calendar_event_attendees', [
                     'attendee_contact_id' => $technical_contact_id,
                     'attendee_event_id' => $event_id,
                     'attendee_created_at' => demoDateTime($days_ago + 10, 9, 0),
+                    'attendee_invitation_status' => 1,
+                    'attendee_invited_at' => demoDateTime($days_ago + 10, 9, 5),
                 ]);
             }
 
         }
     }
 
-    // The quarterly review, for the clients who get one
+    // The quarterly review, for the clients who get one - every three months,
+    // the first a couple of quarters back
     $internal_calendar_id = $context['calendars']['Internal'] ?? 0;
     if ($internal_calendar_id && in_array('Key Account', $profile['tags'])) {
-        starterInsert($mysqli, 'calendar_events', [
+        $review_id = starterInsert($mysqli, 'calendar_events', [
             'event_title' => $profile['abbreviation'] . ' - quarterly business review',
             'event_location' => $profile['sites'][0]['city'] . ', ' . $profile['sites'][0]['state'],
             'event_description' => 'Spend to date, open projects, asset age and anything coming up in the next quarter.',
-            'event_start' => demoDateTime(-1 * (14 + ($index % 30)), 14, 0),
-            'event_end' => demoDateTime(-1 * (14 + ($index % 30)), 15, 30),
+            'event_start' => demoDateTime(166 - ($index % 30), 14, 0),
+            'event_end' => demoDateTime(166 - ($index % 30), 15, 30),
             'event_all_day' => 0,
+            'event_repeat' => 'Month',
+            'event_repeat_interval' => 3,
             'event_client_id' => $client_id,
             'event_location_id' => $primary_location_id,
             'event_calendar_id' => $internal_calendar_id,
-            'event_created_at' => demoDateTime(3, 9, 0),
+            'event_created_by' => $context['user_id'],
+            'event_created_at' => demoDateTime(170, 9, 0),
         ]);
+        foreach (array_filter([$context['user_id'] ? ['attendee_user_id' => $context['user_id']] : null, $primary_contact_id ? ['attendee_contact_id' => $primary_contact_id] : null]) as $attendee) {
+            starterInsert($mysqli, 'calendar_event_attendees', $attendee + [
+                'attendee_event_id' => $review_id,
+                'attendee_created_at' => demoDateTime(170, 9, 0),
+            ]);
+        }
     }
 
+    // The driving out to them (functions/trips.php): the quarterly visit to
+    // their main site, and a trip for each onsite ticket fixed in the last six
+    // months - to the ticket's site, on the day it was fixed, by who fixed it.
+    // The last six weeks in the agent's own vehicle, to pay back for; a
+    // billable ticket's trip in the last month is billable too, when trips
+    // bill (Admin > Settings > Invoice)
+    $trip_miles = 8.5 + ($index * 2.5);
+    $main_site = $profile['sites'][0];
     for ($trip_month = min(6, $months); $trip_month >= 0; $trip_month = $trip_month - 3) {
         if (demoIsFuture(demoMonthDate($trip_month, 17))) {
             continue;
@@ -1499,16 +1844,148 @@ function demoBuildClient($mysqli, $profile, $index, $context, &$counts) {
             'trip_date' => demoMonthDate($trip_month, 17),
             'trip_purpose' => 'Onsite - ' . $profile['onsite_visit'],
             'trip_source' => 'Office',
-            'trip_destination' => $profile['sites'][0]['city'] . ', ' . $profile['sites'][0]['state'],
-            'trip_miles' => 8.5 + ($index * 2.5),
+            'trip_destination' => formatAddress($main_site['address'], $main_site['city'], $main_site['state'], $main_site['zip'], '', ' '),
+            'trip_miles' => $trip_miles,
             'round_trip' => 1,
+            'trip_own_vehicle' => strtotime(demoMonthDate($trip_month, 17)) >= strtotime('-45 days') ? 1 : 0,
             'trip_user_id' => $user_id,
+            'trip_created_by' => $user_id,
             'trip_client_id' => $client_id,
+            'trip_location_id' => $primary_location_id,
             'trip_created_at' => demoMonthDateTime($trip_month, 17, 17, 30),
+        ]);
+    }
+    $bill_trips = tripBillingOn();
+    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_subject, ticket_assigned_to, ticket_resolved_at, ticket_billable, location_id, location_name, location_address, location_city, location_state, location_zip
+        FROM tickets LEFT JOIN locations ON location_id = ticket_location_id
+        WHERE ticket_client_id = " . intval($client_id) . " AND ticket_onsite = 1 AND ticket_resolved_at IS NOT NULL
+            AND ticket_resolved_at >= NOW() - INTERVAL 6 MONTH AND ticket_resolved_at <= NOW()
+        ORDER BY ticket_resolved_at ASC");
+    while ($ticket = mysqli_fetch_assoc($sql)) {
+        $driver_id = intval($ticket['ticket_assigned_to']) ?: $user_id;
+        starterInsert($mysqli, 'trips', [
+            'trip_date' => substr($ticket['ticket_resolved_at'], 0, 10),
+            'trip_purpose' => mb_substr('Onsite - ' . $ticket['ticket_subject'], 0, 200),
+            'trip_source' => 'Office',
+            'trip_destination' => $ticket['location_id'] !== null ? tripLocationAddress($ticket) : formatAddress($main_site['address'], $main_site['city'], $main_site['state'], $main_site['zip'], '', ' '),
+            'trip_miles' => $trip_miles,
+            'round_trip' => 1,
+            'trip_own_vehicle' => strtotime($ticket['ticket_resolved_at']) >= strtotime('-45 days') ? 1 : 0,
+            'trip_billable' => $bill_trips && intval($ticket['ticket_billable']) && strtotime($ticket['ticket_resolved_at']) >= strtotime('-30 days') ? 1 : 0,
+            'trip_user_id' => $driver_id,
+            'trip_created_by' => $driver_id,
+            'trip_client_id' => $client_id,
+            'trip_location_id' => intval($ticket['location_id']),
+            'trip_ticket_id' => intval($ticket['ticket_id']),
+            'trip_created_at' => $ticket['ticket_resolved_at'],
         ]);
     }
 
 }
+
+/**
+ * The client's certificates: the one on their website (checked, OK - the
+ * Let's Encrypt ones short-lived, one of them overdue to renew), and for some
+ * clients the firewall's factory self-signed admin certificate, a remote
+ * access portal still serving the certificate for its old name, and a RADIUS
+ * certificate from their own CA that has no host to check. Returns the
+ * website certificate's id, for the services that use it.
+ */
+function demoBuildCertificates($mysqli, $profile, $index, $client_id, $domain_id, $months, &$counts) {
+    $domain = $profile['domain'];
+    $fingerprint = function ($seed) {
+        return implode(':', str_split(strtoupper(hash('sha256', 'itflow-demo-' . $seed)), 2));
+    };
+    $short_lived = $profile['cert_issuer'] === "Let's Encrypt";
+    // Let's Encrypt certificates last 90 days and renew with 30 left; one is stuck
+    $expire_days = $short_lived ? ($index % 7 === 4 ? 12 : 31 + ($index * 13) % 58) : 20 + ($index * 9);
+    $expire = demoDate(-1 * $expire_days);
+    $issued = date('Y-m-d', strtotime($expire . ($short_lived ? ' -90 days' : ' -397 days')));
+
+    $website_id = starterInsert($mysqli, 'certificates', [
+        'certificate_name' => 'www.' . $domain,
+        'certificate_description' => $short_lived ? 'Public website certificate, renewed automatically by the reverse proxy' : 'Public website certificate, renewed manually at expiry',
+        'certificate_domain' => 'www.' . $domain,
+        'certificate_names' => 'www.' . $domain . "\n" . $domain,
+        'certificate_issued_by' => $profile['cert_issuer'],
+        'certificate_issued_at' => $issued,
+        'certificate_expire' => $expire,
+        'certificate_fingerprint' => $fingerprint('www.' . $domain . $issued),
+        'certificate_check_status' => 'ok',
+        'certificate_checked_at' => demoDateTime(1 + $index % 3, 3, 30),
+        'certificate_notes' => $short_lived ? 'Issued and renewed by the reverse proxy over HTTP-01 - port 80 has to stay open to it.' : 'Renewed by us at expiry - the CSR is generated on the web server and the key never leaves it.',
+        'certificate_client_id' => $client_id,
+        'certificate_created_at' => demoMonthDateTime($months, 7, 9, 50),
+    ]);
+    demoLink($mysqli, 'certificate_domains', 'certificate_id', $website_id, 'domain_id', $domain_id);
+    starterInsert($mysqli, 'certificate_history', [
+        'certificate_history_column' => 'certificate_expire',
+        'certificate_history_old_value' => date('Y-m-d', strtotime($expire . ($short_lived ? ' -60 days' : ' -365 days'))),
+        'certificate_history_new_value' => $expire,
+        'certificate_history_certificate_id' => $website_id,
+        'certificate_history_modified_at' => $issued . ' 04:15:00',
+    ]);
+    $counts['documentation']++;
+
+    // The firewall's admin page - the factory certificate, which browsers don't trust
+    $gateway = $profile['networks'][0][4] ?? '';
+    if ($index % 3 === 1 && $gateway !== '') {
+        starterInsert($mysqli, 'certificates', [
+            'certificate_name' => 'Firewall admin',
+            'certificate_description' => 'Management page on the LAN - still the factory self-signed certificate',
+            'certificate_domain' => $gateway . ':8443',
+            'certificate_names' => $gateway,
+            'certificate_issued_by' => 'Self-signed (factory)',
+            'certificate_issued_at' => demoDate(365 * 3 + $index * 17),
+            'certificate_expire' => demoDate(-1 * (365 * 7 - $index * 17)),
+            'certificate_fingerprint' => $fingerprint('fw-' . $domain),
+            'certificate_check_status' => 'untrusted',
+            'certificate_checked_at' => demoDateTime(1 + $index % 3, 3, 35),
+            'certificate_notes' => 'Replace with one from the internal CA at the next firmware upgrade, so the browser warning stops training people to click through.',
+            'certificate_client_id' => $client_id,
+            'certificate_created_at' => demoMonthDateTime($months, 7, 10, 10),
+        ]);
+        $counts['documentation']++;
+    }
+
+    // A remote access portal renamed in the spring, still serving the old name's certificate
+    if ($index % 4 === 2) {
+        $portal_id = starterInsert($mysqli, 'certificates', [
+            'certificate_name' => 'Remote access portal',
+            'certificate_description' => 'SSL VPN portal for staff working from home',
+            'certificate_domain' => 'remote.' . $domain,
+            'certificate_names' => 'vpn.' . $domain,
+            'certificate_issued_by' => 'Sectigo',
+            'certificate_issued_at' => demoDate(200 + $index),
+            'certificate_expire' => demoDate(-1 * (165 - $index)),
+            'certificate_fingerprint' => $fingerprint('vpn-' . $domain),
+            'certificate_check_status' => 'mismatch',
+            'certificate_checked_at' => demoDateTime(1 + $index % 3, 3, 40),
+            'certificate_notes' => 'The portal moved from vpn. to remote. - the new certificate is bought but not installed yet.',
+            'certificate_client_id' => $client_id,
+            'certificate_created_at' => demoMonthDateTime($months, 7, 10, 20),
+        ]);
+        demoLink($mysqli, 'certificate_domains', 'certificate_id', $portal_id, 'domain_id', $domain_id);
+        $counts['documentation']++;
+    }
+
+    // From the client's own CA, for Wi-Fi - nothing to connect to, so nobody checks it
+    if ($index % 5 === 3) {
+        starterInsert($mysqli, 'certificates', [
+            'certificate_name' => 'Wi-Fi RADIUS (NPS)',
+            'certificate_description' => 'Server certificate the laptops check before joining the staff Wi-Fi',
+            'certificate_issued_by' => strtoupper($profile['abbreviation'] ?: substr($domain, 0, 4)) . '-DC01-CA',
+            'certificate_expire' => demoDate(-1 * (40 + $index * 3)),
+            'certificate_notes' => 'Renew from the internal CA before it expires - when it lapses, every laptop drops off the staff Wi-Fi at once.',
+            'certificate_client_id' => $client_id,
+            'certificate_created_at' => demoMonthDateTime($months, 7, 10, 30),
+        ]);
+        $counts['documentation']++;
+    }
+
+    return $website_id;
+}
+
 
 // ------------------------------
 // demoBuildAssets
@@ -1561,8 +2038,13 @@ function demoBuildAssets($mysqli, $profile, $index, $client_id, $location_id, $c
             // this properly is what makes the warranty, end of life and refresh
             // reports show anything - a fleet where nothing is ever old is not a
             // fleet anyone recognises.
-            $batch = (int)floor(($number - 1) / 4);
-            $purchase_months = min(70, 3 + ($batch * 12) + (($seed + $index) % 7) + (int)floor($profile['age_days'] / 120));
+            $batch = intval(floor(($number - 1) / 4));
+            $purchase_months = min(70, 3 + ($batch * 12) + (($seed + $index) % 7) + intval(floor($profile['age_days'] / 120)));
+            // A few of the oldest Windows machines never made the move to Windows 11
+            $os = $model[2];
+            if (strpos($os, 'Windows 11') === 0 && $purchase_months >= 50 && ($seed + $index) % 3 === 0) {
+                $os = 'Windows 10 Pro 22H2';
+            }
             $status = 'Deployed';
             if ($number === $quantity && $quantity > 3) {
                 $status = 'Ready to Deploy';
@@ -1578,7 +2060,7 @@ function demoBuildAssets($mysqli, $profile, $index, $client_id, $location_id, $c
                 'asset_make' => $model[0],
                 'asset_model' => $model[1],
                 'asset_serial' => demoSerial($profile['abbreviation'] . $asset_type . $number),
-                'asset_os' => $model[2],
+                'asset_os' => $os,
                 'asset_uri' => $ip ? demoAssetUri($asset_type, $ip) : '',
                 'asset_status' => $status,
                 'asset_purchase_reference' => 'PO-' . demoSerial($profile['abbreviation'] . 'po' . $seed, 6),
@@ -1590,7 +2072,6 @@ function demoBuildAssets($mysqli, $profile, $index, $client_id, $location_id, $c
                 'asset_favorite' => in_array($asset_type, ['Firewall/Router', 'Server']) && $number === 1 ? 1 : 0,
                 'asset_vendor_id' => $vendor_id,
                 'asset_location_id' => $location_id,
-                'asset_contact_id' => $contact_id,
                 'asset_client_id' => $client_id,
                 'asset_created_at' => demoMonthDateTime(min($months, $purchase_months), 15, 12, 0),
                 'asset_accessed_at' => demoDateTime(($index + $seed) % 20, 9, 30),
@@ -1646,6 +2127,7 @@ function demoBuildAssets($mysqli, $profile, $index, $client_id, $location_id, $c
                 'os' => $model[2],
                 'contact_id' => $contact_id,
                 'ip' => $ip,
+                'mac' => $interface_id ? demoMacAddress($profile['abbreviation'] . $asset_type . $number . 'mgmt') : null,
                 'interface_id' => $interface_id,
                 'install_months_ago' => $purchase_months,
                 'credential' => demoAssetCredentialName($asset_type),
@@ -1678,45 +2160,58 @@ function demoBuildRack($mysqli, $profile, $client_id, $location_id, $assets, $mo
     $rack_id = starterInsert($mysqli, 'racks', [
         'rack_name' => $profile['abbreviation'] . '-RACK-01',
         'rack_description' => 'Main comms rack',
-        'rack_model' => 'StarTech 12U Wall Mount',
-        'rack_depth' => 'Full',
-        'rack_type' => 'Wall Mount',
+        'rack_model' => 'StarTech 12U Wall Mount Enclosure',
+        'rack_depth' => '18 in',
+        'rack_type' => 'Wall-Mount Enclosed',
         'rack_units' => 12,
+        'rack_power_capacity' => 1000,
         'rack_physical_location' => 'Server room',
-        'rack_notes' => 'Keyed alike with the comms cupboard. Spare key is held by the onsite point of contact.',
+        'rack_notes' => 'Keyed alike with the comms cupboard. Spare key is held by the onsite point of contact. Fed from the 1500VA UPS at the bottom of the rack.',
         'rack_location_id' => $location_id,
         'rack_client_id' => $client_id,
         'rack_created_at' => demoMonthDateTime($months, 6, 15, 0),
     ]);
     $counts['documentation']++;
 
-    // Patch panel at the top, then the kit under it
-    $unit = 12;
-    starterInsert($mysqli, 'rack_units', [
-        'unit_start_number' => $unit,
-        'unit_end_number' => $unit,
-        'unit_device' => 'Patch panel - 24 port',
-        'unit_rack_id' => $rack_id,
-        'unit_created_at' => demoMonthDateTime($months, 6, 15, 5),
-    ]);
+    $racked_at = demoMonthDateTime($months, 6, 15, 5);
+    $rack_item = function ($start, $end, $fields) use ($mysqli, $rack_id, $racked_at) {
+        starterInsert($mysqli, 'rack_units', $fields + [
+            'unit_start_number' => $start,
+            'unit_end_number' => $end,
+            'unit_face' => 'front',
+            'unit_full_depth' => 1,
+            'unit_rack_id' => $rack_id,
+            'unit_created_at' => $racked_at,
+        ]);
+    };
 
+    // Patching at the top, front only - the PDU shares those units at the back
+    $rack_item(12, 12, ['unit_device' => 'Patch panel - 24 port Cat6', 'unit_type' => 'Patch Panel', 'unit_full_depth' => 0]);
+    $rack_item(11, 11, ['unit_device' => 'Horizontal cable manager', 'unit_type' => 'Cable Management', 'unit_full_depth' => 0]);
+    $rack_item(11, 12, ['unit_device' => 'Switched PDU - 8 outlet', 'unit_type' => 'PDU', 'unit_face' => 'rear', 'unit_full_depth' => 0]);
+
+    // Then the kit, top down. Firewalls and switches are short-depth; servers are not.
+    $unit = 11;
     foreach ($rackable as $asset) {
-        $unit--;
-        if ($unit < 1) {
+        $height = $asset['type'] === 'Server' ? 2 : 1;
+        $end = $unit - 1;
+        $start = $end - ($height - 1);
+        if ($start < 3) {
             break;
         }
-        $height = $asset['type'] === 'Server' ? 2 : 1;
-        $start = max(1, $unit - ($height - 1));
-        starterInsert($mysqli, 'rack_units', [
-            'unit_start_number' => $start,
-            'unit_end_number' => $unit,
-            'unit_device' => $asset['name'] . ' - ' . $asset['make'] . ' ' . $asset['model'],
+        $is_server = $asset['type'] === 'Server';
+        $is_poe = stripos($asset['model'], 'poe') !== false;
+        $rack_item($start, $end, [
+            'unit_device' => '',
             'unit_asset_id' => $asset['id'],
-            'unit_rack_id' => $rack_id,
-            'unit_created_at' => demoMonthDateTime($months, 6, 15, 5),
+            'unit_full_depth' => $is_server ? 1 : 0,
+            'unit_power_watts' => $is_server ? 220 : ($is_poe ? 150 : 35),
         ]);
         $unit = $start;
     }
+
+    // The UPS everything runs on, at the bottom where the weight belongs
+    $rack_item(1, 2, ['unit_device' => 'APC Smart-UPS 1500VA 2U', 'unit_type' => 'UPS', 'unit_notes' => 'Battery replaced at install']);
 
 }
 
@@ -1752,10 +2247,15 @@ function demoBuildPatchPanel($mysqli, $profile, $assets, $network_ids, $months, 
     $ports = [];
 
     for ($port = 1; $port <= $port_count; $port++) {
+        // Access ports on the office VLAN; the uplink carries every VLAN to the firewall
+        $trunk = array_unique(array_merge([1], array_filter(array_column($profile['networks'], 2))));
+        sort($trunk);
+        $vlans = $port === $port_count ? 'Trunk ' . implode(', ', $trunk) : (string) ($profile['networks'][0][2] ?? '');
         $ports[$port] = starterInsert($mysqli, 'asset_interfaces', [
             'interface_name' => 'Gi1/0/' . $port,
             'interface_description' => $port === $port_count ? 'Uplink to the edge firewall' : 'Access port',
             'interface_type' => 'Ethernet',
+            'interface_vlans' => $vlans,
             'interface_primary' => 0,
             'interface_network_id' => $network_id,
             'interface_asset_id' => $switch['id'],
@@ -1782,6 +2282,65 @@ function demoBuildPatchPanel($mysqli, $profile, $assets, $network_ids, $months, 
 }
 
 // ------------------------------
+// demoBuildWan
+// The edge firewall's WAN port on the internet connection, with the two
+// public addresses written down - the provider's router and the firewall.
+// ------------------------------
+function demoBuildWan($mysqli, $profile, $assets, $network_ids, $wan, $months, &$counts) {
+
+    $network_id = $network_ids['Internet'] ?? 0;
+    if (!$network_id || !$wan) {
+        return;
+    }
+    $firewall = null;
+    foreach ($assets as $asset) {
+        if ($asset['type'] === 'Firewall/Router') {
+            $firewall = $asset;
+            break;
+        }
+    }
+
+    $router_ip = $wan['base'] . '.' . $wan['first'];
+    $wan_ip = $wan['base'] . '.' . ($wan['first'] + 1);
+
+    starterInsert($mysqli, 'network_ips', [
+        'ip_address' => $router_ip,
+        'ip_type' => 'Static',
+        'ip_hostname' => 'isp-router',
+        'ip_description' => $wan['vendor'] . ' router - theirs, not ours',
+        'ip_network_id' => $network_id,
+    ]);
+    $counts['documentation']++;
+
+    if (!$firewall) {
+        return;
+    }
+
+    $mac = demoMacAddress($profile['abbreviation'] . 'wan' . $firewall['name']);
+    starterInsert($mysqli, 'asset_interfaces', [
+        'interface_name' => 'WAN',
+        'interface_description' => 'Internet - ' . $wan['vendor'],
+        'interface_type' => 'Ethernet',
+        'interface_mac' => $mac,
+        'interface_ip' => $wan_ip,
+        'interface_primary' => 0,
+        'interface_network_id' => $network_id,
+        'interface_asset_id' => $firewall['id'],
+        'interface_created_at' => demoMonthDateTime(min($months, $firewall['install_months_ago']), 15, 12, 6),
+    ]);
+    starterInsert($mysqli, 'network_ips', [
+        'ip_address' => $wan_ip,
+        'ip_type' => 'Static',
+        'ip_hostname' => $firewall['name'],
+        'ip_mac' => $mac,
+        'ip_description' => 'Firewall WAN - VPN and published services land here',
+        'ip_network_id' => $network_id,
+    ]);
+    $counts['documentation'] += 2;
+
+}
+
+// ------------------------------
 // demoBuildNetworkIps
 // Static IP documentation for the kit on the office network, plus the reserved
 // addresses at the top of the range an MSP would write down.
@@ -1798,6 +2357,7 @@ function demoBuildNetworkIps($mysqli, $profile, $assets, $network_ids, &$counts)
 
     starterInsert($mysqli, 'network_ips', [
         'ip_address' => $base . '.1',
+        'ip_type' => 'Static',
         'ip_hostname' => $profile['abbreviation'] . '-FW-01',
         'ip_description' => 'Default gateway',
         'ip_network_id' => $network_id,
@@ -1810,17 +2370,38 @@ function demoBuildNetworkIps($mysqli, $profile, $assets, $network_ids, &$counts)
         }
         starterInsert($mysqli, 'network_ips', [
             'ip_address' => $asset['ip'],
+            'ip_type' => 'Static',
             'ip_hostname' => $asset['name'],
+            'ip_mac' => $asset['mac'] ?? null,
             'ip_description' => $asset['make'] . ' ' . $asset['model'],
             'ip_network_id' => $network_id,
         ]);
         $counts['documentation']++;
     }
 
+    // The printers get their addresses from DHCP, pinned by reservation
+    $printer_number = 0;
+    foreach ($assets as $asset) {
+        if ($asset['type'] !== 'Printer' || $printer_number >= 3) {
+            continue;
+        }
+        starterInsert($mysqli, 'network_ips', [
+            'ip_address' => $base . '.' . (60 + $printer_number),
+            'ip_type' => 'Reservation',
+            'ip_hostname' => $asset['name'],
+            'ip_mac' => demoMacAddress($profile['abbreviation'] . $asset['name'] . 'dhcp'),
+            'ip_description' => $asset['make'] . ' ' . $asset['model'],
+            'ip_network_id' => $network_id,
+        ]);
+        $printer_number++;
+        $counts['documentation']++;
+    }
+
     starterInsert($mysqli, 'network_ips', [
         'ip_address' => $base . '.240',
+        'ip_type' => 'Reserved',
         'ip_hostname' => 'reserved-printers',
-        'ip_description' => 'Static reservations for printers and label writers',
+        'ip_description' => 'Held back for printers and label writers set by hand',
         'ip_network_id' => $network_id,
     ]);
     $counts['documentation']++;
@@ -1833,7 +2414,7 @@ function demoBuildNetworkIps($mysqli, $profile, $assets, $network_ids, &$counts)
 // actually arrives at an MSP, and it is what the per asset onboarding tickets
 // hang off. A refresh project sits behind them, and some have work running now.
 // ------------------------------
-function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$counts) {
+function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$counts, $contact_id = 0) {
 
     global $config_project_prefix;
 
@@ -1846,9 +2427,12 @@ function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$cou
         'project_prefix' => $prefix,
         'project_number' => demoNextNumber($mysqli, 'config_project_next_number'),
         'project_name' => 'Onboarding - ' . $profile['name'],
-        'project_description' => 'Take on ' . $profile['name'] . ': document the environment, deploy monitoring and backup, capture credentials, standardise the endpoint build and hand over to the service desk.',
+        'project_description' => 'Take on ' . $profile['name'] . ': document the environment, deploy monitoring and backup, capture credentials, standardize the endpoint build and hand over to the service desk.',
+        'project_start' => demoMonthDate($months, 3),
         'project_due' => demoMonthDate(max(0, $months - 1), 28),
+        'project_budget_hours' => 16 + ($index % 3) * 8,
         'project_manager' => $user_id,
+        'project_contact_id' => intval($contact_id),
         'project_client_id' => $client_id,
         'project_created_at' => demoMonthDateTime($months, 3, 9, 30),
         'project_completed_at' => demoMonthDateTime(max(0, $months - 1), 26, 16, 0),
@@ -1862,8 +2446,11 @@ function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$cou
             'project_number' => demoNextNumber($mysqli, 'config_project_next_number'),
             'project_name' => 'Server and network refresh',
             'project_description' => 'Replaced end of life server hardware, rebuilt the switching and brought the site onto the standard build.',
+            'project_start' => demoMonthDate(15, 4),
             'project_due' => demoMonthDate(13, 20),
+            'project_budget_hours' => 40,
             'project_manager' => $user_id,
+            'project_contact_id' => intval($contact_id),
             'project_client_id' => $client_id,
             'project_created_at' => demoMonthDateTime(15, 4, 9, 30),
             'project_completed_at' => demoMonthDateTime(13, 18, 16, 45),
@@ -1871,15 +2458,25 @@ function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$cou
         $counts['projects']++;
     }
 
-    // And whatever is running now
+    // And whatever is running now - one running late, one due soon, one not
+    // started yet and one with time in hand, so the projects list has some of each
     if (!empty($profile['project'])) {
+        $timing = [
+            ['start' => date('Y-m-d', strtotime('-45 days')), 'due' => date('Y-m-d', strtotime('-6 days'))],
+            ['start' => date('Y-m-d', strtotime('-30 days')), 'due' => date('Y-m-d', strtotime('+9 days'))],
+            ['start' => date('Y-m-d', strtotime('+14 days')), 'due' => date('Y-m-d', strtotime('+75 days'))],
+            ['start' => demoMonthDate(1, 8), 'due' => demoMonthDate(-2, 15)],
+        ][$index % 4];
         $projects['active'] = starterInsert($mysqli, 'projects', [
             'project_prefix' => $prefix,
             'project_number' => demoNextNumber($mysqli, 'config_project_next_number'),
             'project_name' => $profile['project'][0],
             'project_description' => $profile['project'][1],
-            'project_due' => demoMonthDate(-2, 15),
+            'project_start' => $timing['start'],
+            'project_due' => $timing['due'],
+            'project_budget_hours' => [12, 24, 32, 40][$index % 4],
             'project_manager' => $user_id,
+            'project_contact_id' => intval($contact_id),
             'project_client_id' => $client_id,
             'project_created_at' => demoMonthDateTime(1, 8, 10, 0),
         ]);
@@ -1894,6 +2491,22 @@ function demoBuildProjects($mysqli, $profile, $index, $client_id, $months, &$cou
 // One place that writes a ticket and its trail, so every ticket in the demo
 // gets the same history, SLA treatment and reply handling.
 // ------------------------------
+/* A demo ticket's tags, from what it is about - the Tags starter pack's ticket tags. */
+function demoTicketTags($subject) {
+    $map = [
+        'New starter' => 'Onboarding', 'leaving' => 'Offboarding', 'Ransomware' => 'Security', 'Suspicious' => 'Security',
+        'Multi factor' => 'Security', 'Drive failed' => 'Warranty Claim', 'screen cracked' => 'Warranty Claim', 'will not power on' => 'Warranty Claim',
+        'internet dropping' => 'Waiting on Vendor',
+    ];
+    $tags = [];
+    foreach ($map as $words => $tag) {
+        if (stripos((string) $subject, $words) !== false) {
+            $tags[] = $tag;
+        }
+    }
+    return array_values(array_unique($tags));
+}
+
 function demoSeedTicket($mysqli, $fields, $trail, $context, &$counts) {
 
     global $config_ticket_prefix;
@@ -1921,6 +2534,7 @@ function demoSeedTicket($mysqli, $fields, $trail, $context, &$counts) {
 
     $ticket_id = starterInsert($mysqli, 'tickets', $fields, ['ticket_details']);
     $counts['tickets']++;
+    demoAttachTags($mysqli, 'ticket_tags', 'ticket_id', 'tag_id', $ticket_id, 12, demoTicketTags($fields['ticket_subject']));
 
     if (!empty($fields['ticket_asset_id'])) {
         mysqli_query($mysqli, "INSERT INTO ticket_assets SET ticket_id = $ticket_id, asset_id = {$fields['ticket_asset_id']}");
@@ -2006,8 +2620,8 @@ function demoSeedTicket($mysqli, $fields, $trail, $context, &$counts) {
         if ($stopped_at) {
             // Business minutes, approximated at eight hours to the day rather
             // than pulling the business hours calculation in here
-            $elapsed = max(1, (int)round((strtotime($stopped_at) - strtotime($fields['ticket_created_at'])) / 60));
-            $days = max(1, (int)ceil($elapsed / 1440));
+            $elapsed = max(1, intval(round((strtotime($stopped_at) - strtotime($fields['ticket_created_at'])) / 60)));
+            $days = max(1, intval(ceil($elapsed / 1440)));
             starterInsert($mysqli, 'sla_history', [
                 'sla_history_started_at' => $fields['ticket_created_at'],
                 'sla_history_ended_at' => $stopped_at,
@@ -2025,11 +2639,11 @@ function demoSeedTicket($mysqli, $fields, $trail, $context, &$counts) {
 
     }
 
-    // A watcher, where somebody else wanted to be kept in the loop
-    if (!empty($trail['watcher'])) {
-        starterInsert($mysqli, 'ticket_watchers', [
-            'watcher_email' => $trail['watcher'],
-            'watcher_ticket_id' => $ticket_id,
+    // A CC, where somebody else wanted to be kept in the loop
+    if (!empty($trail['cc'])) {
+        starterInsert($mysqli, 'ticket_ccs', [
+            'ticket_cc_email' => $trail['cc'],
+            'ticket_cc_ticket_id' => $ticket_id,
         ]);
     }
 
@@ -2184,7 +2798,7 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
     }
 
     // ---- Two years of closed work ----
-    $per_month = max(2, (int)floor($profile['seats'] / 10));
+    $per_month = max(2, intval(floor($profile['seats'] / 10)));
     $sequence = 0;
 
     for ($month = $months - 1; $month >= 1; $month--) {
@@ -2225,6 +2839,12 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
                 'ticket_client_id' => $client_id,
                 'ticket_onsite' => !empty($ticket['onsite']) ? 1 : 0,
             ];
+
+            // Some contacts rate their closed tickets from the portal - a slow
+            // first reply is what earns most of the bad ratings
+            if (($sequence + $index) % 5 < 2) {
+                $fields['ticket_feedback'] = $slow || ($sequence + $index) % 23 === 0 ? 'Bad' : 'Good';
+            }
 
             if (!empty($ticket['vendor']) && $vendor_ids) {
                 $fields['ticket_vendor_id'] = $vendor_ids[0];
@@ -2305,7 +2925,7 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
         if ($stage['closed']) {
             $fields['ticket_closed_at'] = demoDateTime($stage['closed'], 15, 30);
             $fields['ticket_closed_by'] = $user_id;
-            $fields['ticket_feedback'] = $slot === 0 ? 'Great' : 'Ok';
+            $fields['ticket_feedback'] = 'Good';
         }
         if ($stage['status'] === $context['status_open'] && !empty($ticket['onsite'])) {
             $fields['ticket_schedule'] = demoDateTime(-2, 10, 0);
@@ -2325,6 +2945,28 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
 
         $on_hold = $stage['status'] === $context['status_hold'];
 
+        // A live ticket is mid-conversation. The pool's last word is the fix, so it
+        // is left off; the newest has no replies yet; of the other two, one has the
+        // client chasing (our move) and one is with them, or on hold.
+        if (!$stage['resolved']) {
+            if ($stage['status'] === $context['status_new']) {
+                $replies = [];
+            } else {
+                if ($replies && end($replies)['type'] === 'Public') {
+                    array_pop($replies);
+                }
+                if ($slot === 3) {
+                    if (!$replies || end($replies)['type'] !== 'Client') {
+                        $replies[] = ['type' => 'Client', 'body' => '<p>Any update on this one? It is still happening.</p>', 'worked' => '', 'at' => demoDateTime(1, 9, 5)];
+                    }
+                } else {
+                    $replies[] = ['type' => 'Public', 'worked' => '00:20:00', 'at' => demoDateTime(1, 11, 20), 'body' => $on_hold
+                        ? '<p>Parts are on order - we will pick this back up as soon as they arrive.</p>'
+                        : '<p>Made a change on our side. Can you try again and let us know if it is still happening?</p>'];
+                }
+            }
+        }
+
         demoSeedTicket($mysqli, $fields, [
             'closed_at' => $stage['closed'] ? demoDateTime($stage['closed'], 15, 30) : '',
             'sla' => $sla_for($ticket['priority']),
@@ -2332,7 +2974,7 @@ function demoBuildTickets($mysqli, $profile, $index, $client_id, $contact_ids, $
             'sla_paused_at' => $on_hold ? demoDateTime(max(0, $stage['created'] - 1), 11, 30) : '',
             'replies' => $replies,
             'tasks' => !$stage['closed'] ? ($ticket['tasks'] ?? []) : [],
-            'watcher' => $slot === 3 && $contact_ids ? demoContactEmail($profile['people'][0][0], $profile['domain']) : '',
+            'cc' => $slot === 3 && $contact_ids ? demoContactEmail($profile['people'][0][0], $profile['domain']) : '',
         ], $context, $counts);
 
     }
@@ -2458,6 +3100,56 @@ function demoPayment($mysqli, $invoice_id, $amount, $currency, $method, $account
 }
 
 // ------------------------------
+// demoBuildContract
+// A client has no hourly rate, net terms or SLAs of its own - they are its
+// contract's: the managed services agreement, or the terms a break fix or
+// hosting only client is billed on. It starts with the client and renews
+// itself a year at a time, so it is in force today. Clients with after-hours
+// cover pay time and a half for tickets opened out of hours.
+// ------------------------------
+function demoBuildContract($mysqli, $profile, $client_id, $months, $context) {
+
+    // Before the contracts update (3.4.2) there is nothing to make it in
+    if (!contractsReady()) {
+        return 0;
+    }
+
+    $kind = $profile['billing'] === 'managed' ? 'managed' : ($profile['billing'] === 'hosting' ? 'other' : 'break_fix');
+    $start = demoMonthDate($months, 1);
+    $end = date('Y-m-d', strtotime('+12 months -1 day', strtotime($start)));
+    while ($end < date('Y-m-d')) {
+        $end = date('Y-m-d', strtotime('+12 months -1 day', strtotime('+1 day', strtotime($end))));
+    }
+
+    $fields = [
+        'contract_name' => ['managed' => 'Managed Services Agreement', 'other' => 'Hosting Agreement', 'break_fix' => 'Break Fix Terms'][$kind],
+        'contract_status' => 'Active',
+        'contract_type' => $kind,
+        'contract_client_id' => $client_id,
+        'contract_rate_standard' => $profile['rate'],
+        'contract_net_terms' => intval($profile['net_terms']),
+        'contract_support_hours' => 'Weekdays 8:00 to 18:00',
+        'contract_start_date' => $start,
+        'contract_end_date' => $end,
+        'contract_term_months' => 12,
+        'contract_auto_renew' => 1,
+        'contract_notice_days' => $kind === 'managed' ? 60 : 0,
+        'contract_created_at' => demoMonthDateTime($months, 1, 9, 20),
+    ];
+    if (in_array('After Hours Support', $profile['tags'])) {
+        // Time and a half, to the nearest 5
+        $fields['contract_rate_after_hours'] = number_format(round(floatval($profile['rate']) * 1.5 / 5) * 5, 2, '.', '');
+    }
+    foreach ($profile['slas'] as $priority => $sla_name) {
+        if (isset($context['slas'][$sla_name])) {
+            $fields['contract_sla_' . strtolower($priority) . '_id'] = intval($context['slas'][$sla_name]['id']);
+        }
+    }
+
+    return starterInsert($mysqli, 'contracts', $fields);
+}
+
+// ------------------------------
 // demoBuildBilling
 // Managed clients run on an agreement with a monthly invoice behind it. Break
 // fix clients have no agreement at all - they get billed for the hours and the
@@ -2507,8 +3199,6 @@ function demoBuildBilling($mysqli, $profile, $index, $client_id, $vendor_id, $mo
             'recurring_invoice_amount' => number_format($recurring_total, 2, '.', ''),
             'recurring_invoice_currency_code' => $currency,
             'recurring_invoice_note' => 'Billed on the first of each month in advance. Out of scope work is billed separately at the agreed rate.',
-            // Fictional contacts must never be mailed, so cron notification is off
-            'recurring_invoice_email_notify' => 0,
             'recurring_invoice_category_id' => $income_category_id,
             'recurring_invoice_client_id' => $client_id,
             'recurring_invoice_created_at' => demoMonthDateTime($months, 1, 9, 30),
@@ -2765,11 +3455,14 @@ function demoBuildBilling($mysqli, $profile, $index, $client_id, $vendor_id, $mo
             'expense_currency_code' => $currency,
             'expense_date' => demoMonthDate($month, 14),
             'expense_reference' => 'INV-' . demoSerial($profile['abbreviation'] . $expense[0] . $month, 8),
-            'expense_payment_method' => 'Credit Card',
+            'expense_payment_method' => 'ACH',
             'expense_vendor_id' => $context['org_vendors'][$expense[3]] ?? 0,
             'expense_client_id' => $client_id,
             'expense_category_id' => demoCategoryId($mysqli, $expense[2], 'Expense'),
             'expense_account_id' => $bank_account_id,
+            // The latest ones are still to bill on to the client, with a markup
+            'expense_billable' => $month <= 2 ? 1 : 0,
+            'expense_markup' => $month <= 2 ? '15.00' : '0.00',
             'expense_created_at' => demoMonthDateTime($month, 14, 16, 45),
         ]);
         $counts['billing']++;
@@ -2790,6 +3483,7 @@ function demoBuildBilling($mysqli, $profile, $index, $client_id, $vendor_id, $mo
             'revenue_category_id' => $support_category_id,
             'revenue_account_id' => $bank_account_id,
             'revenue_client_id' => $client_id,
+            'revenue_created_by' => intval($context['user_id']),
             'revenue_created_at' => demoMonthDateTime($month, 22, 10, 15),
         ]);
         $counts['billing']++;
@@ -2857,13 +3551,23 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
         ['Team lunch', 96.00, 'Meals', 1, 17, 'Monongahela Property Group'],
         ['Mobile phones and data for the team', 268.00, 'Telecom and Internet', 1, 8, 'Three Rivers Colocation'],
         ['Professional body dues and subscriptions', 210.00, 'Dues and Subscriptions', 3, 20, 'Alcott and Reyes CPA'],
-        ['Van servicing and tyres', 480.00, 'Vehicle and Fuel', 6, 13, 'Ridgeline Technology Distribution'],
+        ['Van servicing and tires', 480.00, 'Vehicle and Fuel', 6, 13, 'Ridgeline Technology Distribution'],
         ['Replacement bench laptop and monitors', 1650.00, 'Equipment', 12, 16, 'Ridgeline Technology Distribution'],
         ['Subcontract cabling work', 1250.00, 'Contractor', 4, 25, 'Ridgeline Technology Distribution'],
         ['Courier and shipping', 88.00, 'Shipping and Postage', 1, 27, 'Ridgeline Technology Distribution'],
         ['Quarterly estimated tax payment', 4200.00, 'Taxes', 3, 10, 'Alcott and Reyes CPA'],
         ['Conference and travel', 1450.00, 'Travel', 12, 18, 'Alcott and Reyes CPA'],
     ];
+
+    // The smaller, recurring costs go on the company card, paid off from the
+    // bank early the next month - so the card shows what is owed on it
+    $card_id = $context['accounts']['Business Visa'] ?? 0;
+    $card_categories = ['Software', 'Cloud and Hosting', 'Office Supplies', 'Meals', 'Shipping and Postage', 'Dues and Subscriptions', 'Telecom and Internet'];
+    $card_spent = [];
+
+    // What we buy for our own use pays sales tax; stock to resell doesn't
+    $taxed_categories = ['Office Supplies', 'Tools and Test Equipment', 'Equipment', 'Vehicle and Fuel'];
+    $purchase_tax_id = intval($context['taxes']['PA Sales Tax']['id'] ?? 0);
 
     // Which purchases put hardware on the shelf, and what they bring in
     $stock_lines = [
@@ -2880,18 +3584,26 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
 
             // Payroll and rent creep up over two years rather than sitting flat
             $drift = 1 + ((24 - $month) * 0.004);
+            $on_card = $card_id && in_array($cost[2], $card_categories, true);
+            if ($on_card) {
+                $card_spent[$month] = ($card_spent[$month] ?? 0) + round($cost[1] * $drift, 2);
+            }
 
+            $taxed = $purchase_tax_id && in_array($cost[2], $taxed_categories, true);
             $expense_id = starterInsert($mysqli, 'expenses', [
                 'expense_description' => $cost[0],
                 'expense_amount' => number_format($cost[1] * $drift, 2, '.', ''),
+                'expense_tax_id' => $taxed ? $purchase_tax_id : 0,
+                'expense_tax_amount' => number_format($taxed ? taxIncluded(round($cost[1] * $drift, 2), $purchase_tax_id) : 0, 2, '.', ''),
                 'expense_currency_code' => $currency,
                 'expense_date' => demoMonthDate($month, $cost[4]),
                 'expense_reference' => 'BILL-' . demoSerial('company' . $cost[0] . $month, 8),
-                'expense_payment_method' => $cost[0] === 'Payroll' ? 'ACH' : 'Credit Card',
+                // Payroll and the bills from the bank go by ACH, the card's own costs by card
+                'expense_payment_method' => $cost[0] !== 'Payroll' && ($on_card || !$card_id) ? 'Credit Card' : 'ACH',
                 'expense_vendor_id' => $vendors[$cost[5]] ?? 0,
                 'expense_client_id' => 0,
                 'expense_category_id' => demoCategoryId($mysqli, $cost[2], 'Expense'),
-                'expense_account_id' => $operating_id,
+                'expense_account_id' => $on_card ? $card_id : $operating_id,
                 'expense_created_at' => demoMonthDateTime($month, $cost[4], 17, 0),
             ]);
             $counts['company']++;
@@ -2942,31 +3654,39 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
         }
     }
 
-    // The standing costs, as the recurring expenses they actually are
+    // The standing costs, as the recurring expenses they actually are - each
+    // picks up from the last of its history above, which it is linked to
     foreach ([
-        ['Office rent', 1850.00, 'Rent and Utilities', 1, 1, 'Monongahela Property Group'],
-        ['Colocation, power and transit', 495.00, 'Infrastructure', 1, 3, 'Three Rivers Colocation'],
-        ['Microsoft and Google partner licensing', 2450.00, 'Licensing - Cost of Goods', 1, 6, 'Cascade Cloud Licensing'],
-        ['Business insurance', 1450.00, 'Insurance', 2, 12, 'Keystone Commercial Insurance'],
+        ['Office rent', 1850.00, 'Rent and Utilities', 'month', 1, 'Monongahela Property Group'],
+        ['Colocation, power and transit', 495.00, 'Infrastructure', 'month', 3, 'Three Rivers Colocation'],
+        ['Microsoft and Google partner licensing', 2450.00, 'Licensing - Cost of Goods', 'month', 6, 'Cascade Cloud Licensing'],
+        ['Business insurance', 1450.00, 'Insurance', 'quarter', 12, 'Keystone Commercial Insurance'],
     ] as $recurring) {
-        starterInsert($mysqli, 'recurring_expenses', [
+        $vendor_id = intval($vendors[$recurring[5]] ?? 0);
+        $description = mysqli_real_escape_string($mysqli, $recurring[0]);
+        $last = mysqli_fetch_row(mysqli_query($mysqli, "SELECT MAX(expense_date) FROM expenses WHERE expense_vendor_id = $vendor_id AND expense_description = '$description'"))[0]
+            ?: demoMonthDate(1, $recurring[4]);
+        $next = recurringInvoiceStep($last, $recurring[3], $recurring[4]);
+        $recurring_id = starterInsert($mysqli, 'recurring_expenses', [
             'recurring_expense_frequency' => $recurring[3],
-            'recurring_expense_day' => $recurring[4],
-            'recurring_expense_month' => 1,
-            'recurring_expense_next_date' => date('Y-m-d', strtotime('+1 month')),
-            'recurring_expense_last_sent' => demoMonthDate(0, $recurring[4]),
+            'recurring_expense_anchor_day' => $recurring[4],
+            'recurring_expense_next_date' => $next,
+            'recurring_expense_last_sent' => $last,
             'recurring_expense_status' => 1,
             'recurring_expense_description' => $recurring[0],
             'recurring_expense_amount' => number_format($recurring[1], 2, '.', ''),
             'recurring_expense_payment_method' => 'ACH',
             'recurring_expense_reference' => 'STANDING-' . demoSerial('recurring' . $recurring[0], 6),
             'recurring_expense_currency_code' => $currency,
-            'recurring_expense_vendor_id' => $vendors[$recurring[5]] ?? 0,
+            'recurring_expense_vendor_id' => $vendor_id,
             'recurring_expense_client_id' => 0,
             'recurring_expense_category_id' => demoCategoryId($mysqli, $recurring[2], 'Expense'),
             'recurring_expense_account_id' => $operating_id,
             'recurring_expense_created_at' => demoMonthDateTime(24, $recurring[4], 9, 0),
         ]);
+        if ($recurring_id) {
+            mysqli_query($mysqli, "UPDATE expenses SET expense_recurring_expense_id = " . intval($recurring_id) . " WHERE expense_vendor_id = $vendor_id AND expense_description = '$description'");
+        }
         $counts['company']++;
     }
 
@@ -2998,7 +3718,7 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
                 continue;
             }
             // Last year's plan was set a little lower than this year's
-            $amount = $year < (int)date('Y') ? $budget[1] * 0.94 : $budget[1];
+            $amount = $year < intval(date('Y')) ? $budget[1] * 0.94 : $budget[1];
             for ($month = 1; $month <= 12; $month++) {
                 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT budget_id FROM budget WHERE budget_category_id = $category_id AND budget_month = $month AND budget_year = $year LIMIT 1"));
                 if (!empty($row['budget_id'])) {
@@ -3014,6 +3734,13 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
                 ]);
                 $counts['company']++;
             }
+        }
+    }
+
+    // The card's statement paid in full from the bank on the 2nd of the next month
+    foreach ($card_spent as $month => $spent) {
+        if ($month > 0 && $spent > 0) {
+            demoTransfer($mysqli, $operating_id, $card_id, $spent, $currency, 'Bank Transfer', 'Business Visa statement paid in full', $month - 1, 2, $counts);
         }
     }
 
@@ -3036,6 +3763,372 @@ function demoBuildCompanyFinancials($mysqli, $context, &$counts) {
 
     }
 
+    // Money in that never went through an invoice - the distributor's partner
+    // rebate each quarter, interest on the savings, and the odd referral fee.
+    // The RBT-, INT- and REF- references are how removal finds them again.
+    $other_income = [];
+    for ($month = 24; $month >= 0; $month--) {
+        if ($month % 3 === 1) {
+            $other_income[] = [$month, 12, 380.00 + (($month % 5) * 45), 'Rebates', 'ACH', 'RBT-', "Distributor partner rebate for last quarter's licensing", $operating_id];
+        }
+        if ($savings_id) {
+            $other_income[] = [$month, 28, 18.40 + ((24 - $month) * 0.65), 'Interest', 'ACH', 'INT-', 'Interest on the tax reserve', $savings_id];
+        }
+        if ($month === 9 || $month === 2) {
+            $other_income[] = [$month, 17, 250.00, 'Referral Fees', 'Check', 'REF-', "Referral fee - passed a website rebuild to a design partner", $operating_id];
+        }
+    }
+    foreach ($other_income as [$month, $day, $amount, $category, $method, $prefix, $description, $account_id]) {
+        if (demoIsFuture(demoMonthDate($month, $day))) {
+            continue;
+        }
+        starterInsert($mysqli, 'revenues', [
+            'revenue_date' => demoMonthDate($month, $day),
+            'revenue_amount' => number_format($amount, 2, '.', ''),
+            'revenue_currency_code' => $currency,
+            'revenue_payment_method' => $method,
+            'revenue_reference' => $prefix . demoSerial($category . $month . $day, 8),
+            'revenue_description' => $description,
+            'revenue_category_id' => demoCategoryId($mysqli, $category, 'Income'),
+            'revenue_account_id' => $account_id,
+            'revenue_client_id' => 0,
+            'revenue_created_by' => intval($context['user_id']),
+            'revenue_created_at' => demoMonthDateTime($month, $day, 11, 5),
+        ]);
+        $counts['company']++;
+    }
+
+}
+
+// ------------------------------
+// demoDataPurchaseOrders
+// What we have bought lately (Purchasing) from our own suppliers - hardware
+// for client jobs and stock for the shelf - one purchase order at each point
+// a PO goes through. Days are working days ago: when it was made, ordered,
+// and received in full, came partly in or was cancelled; bill - when the
+// vendor's bill was recorded. A line: the client (one of ours, '' for our
+// own stock), a catalogue line of ours or [name, description, unit cost,
+// vendor part], how many, how many came in, the note it had on To Order and
+// its source there.
+// ------------------------------
+function demoDataPurchaseOrders() {
+    $optiplex = ['Dell OptiPlex 7020 Micro i5, 16GB, 512GB', 'Small form factor desktop with Windows 11 Pro', 789.00, 'OPT7020M-I5'];
+    return [
+        ['vendor' => 'Netgate', 'status' => 'received', 'created' => 48, 'ordered' => 48, 'done' => 44, 'bill' => 43, 'carrier' => 'ups', 'shipping' => 0,
+            'note' => 'Installing on site - hold at our office', 'lines' => [
+                ['Kestrel Precision Manufacturing', 'Netgate 6100 MAX Firewall', 1, 1, 'Replacing the end of life firewall at the main plant'],
+            ]],
+        ['vendor' => 'Ubiquiti Store', 'status' => 'received', 'created' => 37, 'ordered' => 37, 'done' => 33, 'bill' => 32, 'carrier' => 'fedex', 'shipping' => 24.50,
+            'note' => '', 'lines' => [
+                ['', 'Ubiquiti U6-Pro Access Point', 6, 6, 'Shelf stock - down to the last one', 'reorder'],
+                ['', 'Ubiquiti USW-Pro-24-PoE Switch', 2, 2, 'Spares for break/fix swaps'],
+            ]],
+        ['vendor' => 'Netgate', 'status' => 'cancelled', 'created' => 20, 'ordered' => 19, 'done' => 17, 'carrier' => '', 'shipping' => 0,
+            'note' => '', 'lines' => [
+                ['Corbin Machine Works', 'Netgate 6100 MAX Firewall', 1, 0, 'Quote accepted - order once the deposit clears'],
+            ]],
+        ['vendor' => 'Synology Direct', 'status' => 'received', 'created' => 14, 'ordered' => 13, 'done' => 9, 'bill' => 8, 'carrier' => 'fedex', 'shipping' => 0,
+            'note' => 'Drives pre-installed, please', 'lines' => [
+                ['Harbor Point Credit Union', 'Synology RS1221+ with Drives', 1, 1, 'Backup target for the branch servers - quote accepted'],
+            ]],
+        ['vendor' => 'Ridgeline Technology Distribution', 'status' => 'partial', 'created' => 9, 'ordered' => 8, 'done' => 5, 'carrier' => 'ups', 'shipping' => 38.00,
+            'note' => 'Ship complete where you can - the docks can follow', 'lines' => [
+                ['Ironbridge Architects', $optiplex, 4, 2, 'Workstation refresh for the design team'],
+                ['Ironbridge Architects', ['Dell P2725H 27in Monitor', 'IPS, USB-C, height adjustable stand', 189.00, 'P2725H'], 4, 4, 'Workstation refresh for the design team'],
+                ['Ironbridge Architects', ['Dell Universal Dock UD22', 'USB-C dock', 139.00, 'UD22'], 4, 0, 'Workstation refresh for the design team'],
+            ]],
+        ['vendor' => 'Ubiquiti Store', 'status' => 'ordered', 'created' => 3, 'ordered' => 2, 'carrier' => 'fedex', 'shipping' => 0,
+            'note' => '', 'lines' => [
+                ['Blue Mountain Brewing Co', 'Ubiquiti U6-Pro Access Point', 3, 0, 'Taproom and brewhouse Wi-Fi - from the site survey'],
+                ['Blue Mountain Brewing Co', 'Ubiquiti USW-Pro-24-PoE Switch', 1, 0, 'Taproom and brewhouse Wi-Fi - from the site survey'],
+            ]],
+        ['vendor' => 'Ridgeline Technology Distribution', 'status' => 'draft', 'created' => 1, 'carrier' => '', 'shipping' => 0,
+            'note' => '', 'lines' => [
+                ['', 'Rack Mount UPS 1500VA', 2, 0, '', 'reorder'],
+                ['', ['Cat6 Patch Cable 3ft, 25 Pack', 'Snagless, blue', 42.00, 'C6-3FT-25'], 2, 0, 'Bench stock'],
+            ]],
+    ];
+}
+
+// ------------------------------
+// demoDataOrderItems
+// Waiting on To Order, not on a purchase order yet.
+// client, a catalogue line of ours or [name, description, unit cost, vendor
+// part], how many, vendor ('' - not picked yet), note, working days ago
+// ------------------------------
+function demoDataOrderItems() {
+    return [
+        ['Fieldstone Landscaping', 'Ubiquiti U6-Pro Access Point', 2, 'Ubiquiti Store', 'Barn and yard coverage from the site survey', 2],
+        ['Halcyon Physical Therapy', ['Samsung 870 EVO 1TB SSD', '2.5in SATA', 89.00, ''], 1, '', 'Front desk PC drive is failing - SMART warnings', 1],
+        ['Larkspur Community Church', ['Brother TN-760 Toner', 'High yield, black', 54.00, 'TN760'], 3, 'Ridgeline Technology Distribution', 'Office printer is running low', 4],
+    ];
+}
+
+// ------------------------------
+// demoWorkdaysAgo
+// Days ago for a working day - a weekend or closure day moves back to the one before.
+// ------------------------------
+function demoWorkdaysAgo($days_ago) {
+    $closed = array_column(array_merge(demoDataHolidays(date('Y') - 1), demoDataHolidays(date('Y'))), 1, 0);
+    while (intval(date('N', strtotime(demoDate($days_ago)))) > 5 || isset($closed[demoDate($days_ago)])) {
+        $days_ago++;
+    }
+    return $days_ago;
+}
+
+// ------------------------------
+// demoBuildPurchasing
+// The purchase orders above, with their lines, deliveries, tracking, what
+// went on the shelf, the vendor's bill and each one's history, and what is
+// waiting on To Order. Only for clients of ours that are here, and only once
+// - a purchase order to one of our suppliers means it was built already.
+// ------------------------------
+function demoBuildPurchasing($mysqli, $context, &$counts) {
+
+    $vendors = $context['org_vendors'];
+    if (!$vendors || mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM purchase_orders WHERE po_vendor_id IN (" . implode(',', array_map('intval', $vendors)) . ") LIMIT 1"))) {
+        return;
+    }
+
+    $user_id = intval($context['user_id']);
+    $currency = $context['currency'];
+    $who = poWho();
+    $clients = array_flip(demoDataClients($mysqli));
+    $settings = poSettings();
+    $ship_to = poOfficeShipTo(0);
+    $bill_category_id = demoCategoryId($mysqli, 'Hardware - Cost of Goods', 'Expense');
+
+    // A line as the PO and To Order keep it - from the catalogue, or as written
+    $item = function ($what) use ($mysqli, $context) {
+        if (is_array($what)) {
+            return ['name' => $what[0], 'description' => $what[1], 'cost' => $what[2], 'part' => $what[3], 'product_id' => 0, 'stock' => 0];
+        }
+        $product_id = intval($context['products'][$what] ?? 0);
+        $row = $product_id ? mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT product_name, product_description, product_cost, product_vendor_part, product_track_stock
+            FROM products WHERE product_id = $product_id")) : null;
+        return $row ? ['name' => $row['product_name'], 'description' => (string) $row['product_description'], 'cost' => floatval($row['product_cost']),
+            'part' => (string) $row['product_vendor_part'], 'product_id' => $product_id, 'stock' => intval($row['product_track_stock'])] : null;
+    };
+    $log = function ($po_id, $description, $client_id, $at) use ($mysqli, $user_id) {
+        starterInsert($mysqli, 'logs', [
+            'log_type' => 'Purchase Order', 'log_action' => strpos($description, ' created ') !== false ? 'Create' : 'Edit', 'log_description' => $description,
+            'log_ip' => '', 'log_user_agent' => '', 'log_client_id' => intval($client_id), 'log_user_id' => $user_id, 'log_entity_id' => intval($po_id), 'log_created_at' => $at,
+        ]);
+    };
+
+    foreach (demoDataPurchaseOrders() as $index => $spec) {
+
+        $vendor_id = intval($vendors[$spec['vendor']] ?? 0);
+        $lines = [];
+        foreach ($spec['lines'] as $line) {
+            $thing = $item($line[1]);
+            if (!$vendor_id || !$thing || ($line[0] !== '' && !isset($clients[$line[0]]))) {
+                continue 2;
+            }
+            $lines[] = $thing + ['client_id' => $line[0] === '' ? 0 : intval($clients[$line[0]]), 'qty' => $line[2], 'received' => $line[3],
+                'note' => $line[4] ?? '', 'source' => $line[5] ?? 'manual'];
+        }
+        $line_clients = array_unique(array_column($lines, 'client_id'));
+        $client_id = count($line_clients) === 1 ? intval($line_clients[0]) : 0;
+        $status = $spec['status'];
+
+        $created = demoWorkdaysAgo($spec['created']);
+        $ordered = isset($spec['ordered']) ? demoWorkdaysAgo($spec['ordered']) : null;
+        $done = isset($spec['done']) ? demoWorkdaysAgo($spec['done']) : null;
+        $total = round(array_sum(array_map(function ($l) {
+            return round($l['qty'] * $l['cost'], 2);
+        }, $lines)) + $spec['shipping'], 2);
+        $number = demoNextNumber($mysqli, 'config_po_next_number');
+        $po_number = $settings['prefix'] . $number;
+        $reference = $ordered !== null ? strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $spec['vendor']), 0, 3)) . '-' . demoSerial('po-ref' . $index, 7) : '';
+
+        $po = [
+            'po_prefix' => $settings['prefix'], 'po_number' => $number, 'po_status' => $status, 'po_vendor_id' => $vendor_id, 'po_currency_code' => $currency,
+            'po_ship_to_office_id' => 0, 'po_ship_to' => $ship_to, 'po_shipping' => number_format($spec['shipping'], 2, '.', ''), 'po_total' => number_format($total, 2, '.', ''),
+            'po_created_by' => $user_id, 'po_created_at' => demoDateTime($created, 10, 20),
+        ];
+        if ($spec['note'] !== '') {
+            $po['po_note'] = $spec['note'];
+        }
+        if ($ordered !== null) {
+            $po += [
+                'po_vendor_reference' => $reference, 'po_order_date' => demoDate($ordered),
+                'po_approved_by' => $user_id, 'po_approved_at' => demoDateTime($ordered, 11, 5), 'po_approval_note' => $settings['approval'] ? 'Under the approval amount' : 'Approval is off',
+                'po_ordered_by' => $user_id, 'po_ordered_at' => demoDateTime($ordered, 11, 5),
+            ];
+        }
+        if ($status === 'received') {
+            $po['po_received_at'] = demoDateTime($done, 14, 30);
+        } elseif ($status === 'cancelled') {
+            $po['po_cancelled_at'] = demoDateTime($done, 9, 40);
+        }
+        $po_id = starterInsert($mysqli, 'purchase_orders', $po);
+        $counts['purchasing']++;
+        $log($po_id, "$who created $po_number to {$spec['vendor']} with " . count($lines) . ' item' . (count($lines) === 1 ? '' : 's') . ' from To Order', $client_id, $po['po_created_at']);
+        if ($ordered !== null) {
+            $log($po_id, "$who marked $po_number ordered on " . demoDate($ordered) . " - their order $reference", $client_id, $po['po_ordered_at']);
+        }
+
+        // The vendor's bill, once it all came in
+        $expense_id = 0;
+        if (isset($spec['bill']) && !empty($context['accounts']['Operating Checking'])) {
+            $bill = demoWorkdaysAgo($spec['bill']);
+            $invoice = 'INV-' . demoSerial('po-bill' . $index, 8);
+            $expense_id = starterInsert($mysqli, 'expenses', [
+                'expense_description' => "$po_number - {$spec['vendor']}", 'expense_amount' => number_format($total, 2, '.', ''), 'expense_currency_code' => $currency,
+                'expense_date' => demoDate($bill), 'expense_reference' => $invoice, 'expense_payment_method' => 'ACH', 'expense_vendor_id' => $vendor_id,
+                'expense_client_id' => $client_id, 'expense_category_id' => $bill_category_id, 'expense_account_id' => intval($context['accounts']['Operating Checking']),
+                'expense_created_at' => demoDateTime($bill, 15, 10),
+            ]);
+            mysqli_query($mysqli, "UPDATE purchase_orders SET po_expense_id = $expense_id WHERE po_id = $po_id");
+            $counts['purchasing']++;
+        }
+
+        foreach ($lines as $order => $line) {
+            // On To Order first - ordered now, received once it all came in, and back waiting when its PO was cancelled
+            $order_item = [
+                'order_item_name' => $line['name'], 'order_item_quantity' => number_format($line['qty'], 2, '.', ''), 'order_item_cost' => number_format($line['cost'], 2, '.', ''),
+                'order_item_status' => $status === 'cancelled' ? 'waiting' : ($line['received'] >= $line['qty'] ? 'received' : 'ordered'), 'order_item_source' => $line['source'],
+                'order_item_product_id' => $line['product_id'], 'order_item_vendor_id' => $vendor_id, 'order_item_client_id' => $line['client_id'],
+                'order_item_created_by' => $user_id, 'order_item_created_at' => demoDateTime(demoWorkdaysAgo($spec['created'] + 1), 15, 40),
+            ];
+            if ($line['description'] !== '') {
+                $order_item['order_item_description'] = $line['description'];
+            }
+            if ($line['note'] !== '') {
+                $order_item['order_item_note'] = $line['note'];
+            }
+            $order_item_id = starterInsert($mysqli, 'order_items', $order_item);
+
+            $po_item = [
+                'po_item_po_id' => $po_id, 'po_item_order_item_id' => $order_item_id, 'po_item_product_id' => $line['product_id'], 'po_item_client_id' => $line['client_id'],
+                'po_item_name' => $line['name'], 'po_item_quantity' => number_format($line['qty'], 2, '.', ''), 'po_item_cost' => number_format($line['cost'], 2, '.', ''),
+                'po_item_received' => number_format($line['received'], 2, '.', ''), 'po_item_order' => $order + 1,
+            ];
+            if ($line['description'] !== '') {
+                $po_item['po_item_description'] = $line['description'];
+            }
+            if ($line['part'] !== '') {
+                $po_item['po_item_vendor_part'] = $line['part'];
+            }
+            $po_item_id = starterInsert($mysqli, 'po_items', $po_item);
+
+            if ($line['received'] <= 0) {
+                continue;
+            }
+
+            // What came in - a client's units each with its serial, our own tracked stock onto the shelf
+            $at = demoDateTime($done, 14, 20 + $order);
+            $serials = [];
+            if ($line['client_id']) {
+                for ($unit = 0; $unit < $line['received']; $unit++) {
+                    $serials[] = demoSerial('po-serial' . $index . '-' . $order . '-' . $unit, 12);
+                }
+            }
+            $stock_id = 0;
+            if (!$line['client_id'] && $line['stock']) {
+                $stock = [
+                    'stock_qty' => number_format($line['received'], 2, '.', ''), 'stock_type' => 'received', 'stock_unit_cost' => number_format($line['cost'], 2, '.', ''),
+                    'stock_note' => "Received on $po_number", 'stock_user_id' => $user_id, 'stock_product_id' => $line['product_id'], 'stock_created_at' => $at,
+                ];
+                if ($expense_id) {
+                    $stock['stock_expense_id'] = $expense_id;
+                }
+                $stock_id = starterInsert($mysqli, 'product_stock', $stock);
+            }
+            $receipt = [
+                'po_receipt_po_id' => $po_id, 'po_receipt_item_id' => $po_item_id, 'po_receipt_quantity' => number_format($line['received'], 2, '.', ''),
+                'po_receipt_stock_id' => $stock_id, 'po_receipt_by' => $user_id, 'po_receipt_at' => $at,
+            ];
+            if ($serials) {
+                $receipt['po_receipt_serials'] = implode("\n", $serials);
+            }
+            starterInsert($mysqli, 'po_receipts', $receipt);
+            $log($po_id, "$who received " . billingQuantity($line['received']) . " x {$line['name']} on $po_number" . ($serials ? ' - serials ' . implode(', ', $serials) : '')
+                . ($stock_id ? ' - on the shelf' : ''), $line['client_id'], $at);
+        }
+
+        // Where it is on its way - delivered, and for one still coming in part, the rest due in a couple of days
+        if ($spec['carrier'] !== '' && $ordered !== null) {
+            $deliveries = $status === 'ordered' ? [-1] : ($status === 'partial' ? [$done, -2] : [$done]);
+            foreach ($deliveries as $delivery => $eta) {
+                $digits = substr(preg_replace('/\D/', '', md5('po-track' . $index . $delivery) . crc32('po-track' . $index . $delivery)), 0, 12);
+                starterInsert($mysqli, 'po_tracking', [
+                    'po_tracking_po_id' => $po_id, 'po_tracking_carrier' => $spec['carrier'],
+                    'po_tracking_number' => $spec['carrier'] === 'ups' ? '1Z' . demoSerial('po-track' . $index . $delivery, 6) . substr(str_pad($digits, 10, '7'), 0, 10) : str_pad($digits, 12, '7'),
+                    'po_tracking_eta' => $eta < 0 ? date('Y-m-d', strtotime('+' . (-$eta) . ' weekdays')) : demoDate($eta),
+                    'po_tracking_created_at' => demoDateTime($ordered, 16, 30 + $delivery),
+                ]);
+            }
+        }
+
+        if ($expense_id) {
+            $log($po_id, "$who recorded the vendor bill for $po_number as an expense - their invoice $invoice", $client_id, demoDateTime($bill, 15, 10));
+        }
+        if ($status === 'cancelled') {
+            $log($po_id, "$who cancelled $po_number - its items are back on To Order", $client_id, $po['po_cancelled_at']);
+        }
+    }
+
+    // Still to be ordered
+    foreach (demoDataOrderItems() as $waiting) {
+        $thing = $item($waiting[1]);
+        if (!$thing || !isset($clients[$waiting[0]])) {
+            continue;
+        }
+        $order_item = [
+            'order_item_name' => $thing['name'], 'order_item_quantity' => number_format($waiting[2], 2, '.', ''), 'order_item_cost' => number_format($thing['cost'], 2, '.', ''),
+            'order_item_status' => 'waiting', 'order_item_source' => 'manual', 'order_item_product_id' => $thing['product_id'],
+            'order_item_vendor_id' => intval($vendors[$waiting[3]] ?? 0), 'order_item_client_id' => intval($clients[$waiting[0]]), 'order_item_note' => $waiting[4],
+            'order_item_created_by' => $user_id, 'order_item_created_at' => demoDateTime(demoWorkdaysAgo($waiting[5]), 11, 15),
+        ];
+        if ($thing['description'] !== '') {
+            $order_item['order_item_description'] = $thing['description'];
+        }
+        starterInsert($mysqli, 'order_items', $order_item);
+        $counts['purchasing']++;
+    }
+}
+
+// ------------------------------
+// demoReconcileAccounts
+// Operating Checking and the Business Visa are reconciled to each month's
+// statement through last month (functions/reconcile.php), so Reconcile and the
+// ledger's cleared marks have history to show and this month is left to do.
+// Only an account with no reconciliations yet - a second run adds nothing.
+// ------------------------------
+function demoReconcileAccounts($mysqli, $context) {
+    foreach (['Operating Checking', 'Business Visa'] as $name) {
+        $account_id = intval($context['accounts'][$name] ?? 0);
+        if (!$account_id || mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM account_reconciliations WHERE reconciliation_account_id = $account_id LIMIT 1"))) {
+            continue;
+        }
+        $balance = floatval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT opening_balance FROM accounts WHERE account_id = $account_id"))[0] ?? 0);
+        for ($month = 24; $month >= 1; $month--) {
+            $statement = date('Y-m-t', strtotime(demoMonthDate($month, 1)));
+            $ending = round($balance + floatval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT
+                COALESCE((SELECT SUM(payment_amount) FROM payments WHERE payment_account_id = $account_id AND payment_reconciliation_id IS NULL AND payment_date <= '$statement'), 0)
+                + COALESCE((SELECT SUM(revenue_amount) FROM revenues WHERE revenue_account_id = $account_id AND revenue_reconciliation_id IS NULL AND revenue_date <= '$statement'), 0)
+                - COALESCE((SELECT SUM(expense_amount) FROM expenses WHERE expense_account_id = $account_id AND expense_reconciliation_id IS NULL AND expense_date <= '$statement'), 0)"))[0]), 2);
+            $finished = min(time(), strtotime($statement . ' +4 days 10:15'));
+            $reconciliation_id = starterInsert($mysqli, 'account_reconciliations', [
+                'reconciliation_account_id' => $account_id,
+                'reconciliation_statement_date' => $statement,
+                'reconciliation_starting_balance' => number_format($balance, 2, '.', ''),
+                'reconciliation_ending_balance' => number_format($ending, 2, '.', ''),
+                'reconciliation_notes' => 'Statement for ' . date('F Y', strtotime($statement)),
+                'reconciliation_created_by' => intval($context['user_id']),
+                'reconciliation_created_at' => date('Y-m-d H:i:s', $finished - 1800),
+                'reconciliation_finished_by' => intval($context['user_id']),
+                'reconciliation_finished_at' => date('Y-m-d H:i:s', $finished),
+            ]);
+            foreach (['payments' => 'payment', 'revenues' => 'revenue', 'expenses' => 'expense'] as $table => $prefix) {
+                mysqli_query($mysqli, "UPDATE $table SET {$prefix}_reconciliation_id = $reconciliation_id, {$prefix}_updated_at = {$prefix}_updated_at
+                    WHERE {$prefix}_account_id = $account_id AND {$prefix}_reconciliation_id IS NULL AND {$prefix}_date <= '$statement'");
+            }
+            $balance = $ending;
+        }
+    }
 }
 
 // ------------------------------
@@ -3091,7 +4184,7 @@ function demoDataBudgets() {
 // ------------------------------
 function demoDataErrands() {
     return [
-        ['Bank - deposit cheques and cash', 'Steelworks Business Bank, Pittsburgh, PA', 6.4, 2, 3],
+        ['Bank - deposit checks and cash', 'Steelworks Business Bank, Pittsburgh, PA', 6.4, 2, 3],
         ['Distributor - parts collection', 'Ridgeline Technology Distribution, Pittsburgh, PA', 14.2, 3, 1],
         ['Colocation - hands on at the rack', 'Three Rivers Colocation, Pittsburgh, PA', 11.8, 4, 4],
         ['Post office - warranty returns', 'Post Office, Pittsburgh, PA', 3.1, 2, 5],
@@ -3122,7 +4215,8 @@ function demoBuildInternalDiary($mysqli, $context, &$counts) {
         return;
     }
 
-    // Weekly and monthly fixtures, running back a quarter and forward a month
+    // The standing meetings and windows - each one repeating event, every N
+    // weeks from a quarter back, with us on it
     // title, calendar, description, weekday offset from Monday, start hour, length in hours, every N weeks
     $fixtures = [
         ['Team stand up', $internal_id, 'Fifteen minutes on the queue, anything stuck and who is out.', 0, 8, 1, 1],
@@ -3136,31 +4230,34 @@ function demoBuildInternalDiary($mysqli, $context, &$counts) {
     ];
 
     foreach ($fixtures as $fixture) {
-        for ($week = 13; $week >= -4; $week--) {
 
-            if ($week % $fixture[6] !== 0) {
-                continue;
-            }
+        // Monday a quarter back, then the weekday offset
+        $days_ago = (13 * 7) - $fixture[3] + intval(date('N')) - 1;
+        $start = demoDateTime($days_ago, $fixture[4], 0);
+        $end = date('Y-m-d H:i:s', strtotime($start . ' +' . $fixture[5] . ' hours'));
 
-            // Monday of that week, then the weekday offset
-            $days_ago = ($week * 7) - $fixture[3] + (int)date('N') - 1;
-            $start = demoDateTime($days_ago, $fixture[4], 0);
-            $end = date('Y-m-d H:i:s', strtotime($start . ' +' . $fixture[5] . ' hours'));
-
-            starterInsert($mysqli, 'calendar_events', [
-                'event_title' => $fixture[0],
-                'event_location' => $fixture[0] === 'Monthly maintenance window' ? 'Remote' : 'Office',
-                'event_description' => $fixture[2],
-                'event_start' => $start,
-                'event_end' => $end,
-                'event_all_day' => 0,
-                'event_client_id' => 0,
-                'event_calendar_id' => $fixture[1],
-                'event_created_at' => demoDateTime($days_ago + 7, 9, 0),
+        $event_id = starterInsert($mysqli, 'calendar_events', [
+            'event_title' => $fixture[0],
+            'event_location' => $fixture[0] === 'Monthly maintenance window' ? 'Remote' : 'Office',
+            'event_description' => $fixture[2],
+            'event_start' => $start,
+            'event_end' => $end,
+            'event_all_day' => 0,
+            'event_repeat' => 'Week',
+            'event_repeat_interval' => $fixture[6],
+            'event_client_id' => 0,
+            'event_calendar_id' => $fixture[1],
+            'event_created_by' => $user_id,
+            'event_created_at' => demoDateTime($days_ago + 7, 9, 0),
+        ]);
+        if ($user_id) {
+            starterInsert($mysqli, 'calendar_event_attendees', [
+                'attendee_user_id' => $user_id,
+                'attendee_event_id' => $event_id,
+                'attendee_created_at' => demoDateTime($days_ago + 7, 9, 0),
             ]);
-            $counts['company']++;
-
         }
+        $counts['company']++;
     }
 
     // One off internal days
@@ -3201,7 +4298,9 @@ function demoBuildInternalDiary($mysqli, $context, &$counts) {
                 'trip_destination' => $errand[1],
                 'trip_miles' => $errand[2],
                 'round_trip' => 1,
+                'trip_own_vehicle' => $days_ago <= 45 ? 1 : 0,
                 'trip_user_id' => $user_id,
+                'trip_created_by' => $user_id,
                 'trip_client_id' => 0,
                 'trip_created_at' => demoDateTime($days_ago, 17, 45),
             ]);
@@ -3368,7 +4467,7 @@ function demoAssetDescription($asset_type) {
         'Firewall/Router' => 'Edge firewall - site to site VPN, DNS filtering and inter VLAN rules',
         'Switch' => 'Access layer switch - PoE for handsets and access points',
         'Access Point' => 'Ceiling mounted wireless access point',
-        'Server' => 'Virtualisation host and file storage',
+        'Server' => 'Virtualization host and file storage',
         'Virtual Machine' => 'Virtual guest',
         'Desktop' => 'Standard staff workstation',
         'Laptop' => 'Mobile staff laptop',
@@ -3552,7 +4651,7 @@ function demoTicketPool() {
             'replies' => [
                 ['Public', '<p>Machine is built to the standard image, mailbox is licensed, and group memberships match the department template. Credentials handed over on their first morning.</p>', '01:30:00'],
             ],
-            'tasks' => ['Build workstation to standard', 'Create mailbox and assign licence', 'Apply department group memberships', 'Handover on day one'],
+            'tasks' => ['Build workstation to standard', 'Create mailbox and assign license', 'Apply department group memberships', 'Handover on day one'],
         ],
         [
             'subject' => 'Suspicious invoice email reported by staff',
@@ -3614,9 +4713,9 @@ function demoTicketPool() {
             'asset_types' => ['Laptop', 'Desktop'],
             'details' => '<p>Leaving at the end of the week. Mailbox needs delegating to their manager and the laptop collecting.</p>',
             'replies' => [
-                ['Public', '<p>Account disabled at close of business, mailbox converted and delegated, licence reclaimed, and the machine wiped and returned to spare stock.</p>', '01:15:00'],
+                ['Public', '<p>Account disabled at close of business, mailbox converted and delegated, license reclaimed, and the machine wiped and returned to spare stock.</p>', '01:15:00'],
             ],
-            'tasks' => ['Disable account', 'Delegate mailbox', 'Reclaim licence', 'Collect and wipe machine'],
+            'tasks' => ['Disable account', 'Delegate mailbox', 'Reclaim license', 'Collect and wipe machine'],
         ],
         [
             'subject' => 'Phones not ringing at the front desk',
@@ -3786,7 +4885,7 @@ function demoOneOffInvoicePool() {
             ['Build and Seed', 10, 145.00, 'Build, seed the first full backup and verify a restore', 0],
         ], 'project'],
         ['Proxmox host build and migration', [
-            ['Virtualisation Host', 1, 4650.00, 'Dual socket host with NVMe storage for Proxmox VE', 1],
+            ['Virtualization Host', 1, 4650.00, 'Dual socket host with NVMe storage for Proxmox VE', 1],
             ['Migration Labor', 16, 145.00, 'Guest migration, cutover and post migration support', 0],
             ['Out of Hours Cutover', 6, 195.00, 'Cutover work outside operating hours', 0],
         ], 'project'],
@@ -3803,6 +4902,476 @@ function demoOneOffInvoicePool() {
 // - fictional contacts must never be deliverable and a fictional domain must
 // never resolve to somebody's real business if a refresh gets clicked.
 // build 0 is a Windows house, build 1 is a Linux house.
+// ------------------------------
+// demoDataKbArticles
+// The Knowledge Base this MSP has grown - its own articles, apart from the
+// starter ones (whose titles none of these share, so the Knowledge Base
+// Articles pack still adds its own beside them). Who can read each: every
+// client, the clients with some client tags, named demo clients, anyone
+// (the public help center), or agents only - and two drafts and an archived
+// one. Each carries how long ago it went out, how often it is reviewed and
+// when it last was, its reads, older versions and what its readers said; and
+// 'tickets', the demo ticket subjects whose replies link to it. Removal
+// matches an article on its title and summary together.
+// name, description, category, tags, content, audience, months ago made,
+// review months, months ago reviewed (null never), views, versions (months
+// ago => [summary, content] it said then), feedback ([helpful, comment] from
+// portal contacts, or public ones with 'public'), tickets, archived months ago
+// ------------------------------
+function demoDataKbArticles() {
+
+    $steps = function (array $items) {
+        return '<ol><li>' . implode('</li><li>', $items) . '</li></ol>';
+    };
+    $list = function (array $items) {
+        return '<ul><li>' . implode('</li><li>', $items) . '</li></ul>';
+    };
+    $a = function ($name, $description, $category, array $tags, $content, $audience, $made, $review, $reviewed, $views, array $versions = [], array $feedback = [], array $tickets = [], $archived = null) {
+        return compact('name', 'description', 'category', 'tags', 'content', 'audience', 'made', 'review', 'reviewed', 'views', 'versions', 'feedback', 'tickets', 'archived');
+    };
+    $yes = [1, ''];
+
+    $support_hours = '<p>Our help desk is staffed 8:00 AM to 6:00 PM, Monday to Friday, apart from public holidays.</p>'
+        . '<h5>How fast we respond</h5>' . $list([
+            '<strong>Critical</strong> - the business can\'t work, or a security incident: within 1 hour, around the clock for managed clients',
+            '<strong>High</strong> - one person can\'t work: within 2 business hours',
+            '<strong>Normal</strong> - something is wrong but there is a way around it: within 4 business hours',
+            '<strong>Low</strong> - requests and questions: within 1 business day',
+        ])
+        . '<h5>Reaching us</h5><p>Open a ticket in the client portal or email us, and for anything critical call as well. Every request gets a ticket number by email straight away - reply to that email to add to it.</p>';
+
+    return [
+
+        // Every client
+        $a('How we handle your support requests', 'Our support hours, how quickly we respond to each priority, and how to reach us.', 'Getting Help', ['How-To'],
+            $support_hours, ['all'], 22, 12, 3, 486,
+            [14 => ['Our support hours and how quickly we respond.', str_replace(['1 hour', '2 business hours'], ['2 hours', '4 business hours'], $support_hours)]],
+            [$yes, $yes, $yes, $yes, $yes, $yes, [0, 'Does the 1 hour include weekends for us? We are not on the managed plan.'], $yes]),
+
+        $a('Reporting a suspicious email to us', 'Use the Report button in Outlook - it reaches us and takes the email out of your inbox.', 'Security', ['Security', 'How-To'],
+            '<p>If an email looks wrong, report it rather than deleting it - we check it, and if it is phishing we pull it out of everyone else\'s mailbox too.</p>'
+            . $steps(['Don\'t click any links or open attachments.', 'In Outlook, select the email and choose <strong>Report</strong> on the toolbar, then <strong>Report phishing</strong>.', 'That\'s it - it goes to us and leaves your inbox.'])
+            . '<p>On a phone, open the email, tap the <strong>...</strong> menu and choose <strong>Report phishing</strong>. If you already clicked something or typed your password, call us straight away.</p>',
+            ['all'], 19, 6, 2, 371,
+            [11 => ['Forward suspicious emails to us as an attachment.', '<p>Forward any suspicious email to us as an attachment, then delete it.</p>']],
+            [$yes, $yes, $yes, $yes, [0, 'There is no Report button in my Outlook on the Mac.'], $yes, $yes],
+            ['Suspicious invoice email reported by staff']),
+
+        $a('Outlook disconnected after a password change', 'What to do when Outlook says Disconnected or keeps asking for your password after you changed it.', 'Email and Calendar', ['Troubleshooting', 'Quick Fix', 'Microsoft 365'],
+            '<p>Outlook remembers your old password until you give it the new one. Usually all it takes is:</p>'
+            . $steps(['Close Outlook completely.', 'Open it again and type your new password when it asks - tick <strong>Remember my credentials</strong>.', 'Approve the sign-in on your phone.'])
+            . '<p>If it doesn\'t ask, or keeps asking: restart the computer and open Outlook again. Your phone may ask for the new password too - type it in there as well.</p>'
+            . '<p>Still showing Disconnected after a restart? Open a ticket and tell us the time you changed the password.</p>',
+            ['all'], 16, 12, 4, 298, [], [$yes, $yes, $yes, $yes, $yes, [0, 'Did all of this and it still says disconnected.'], $yes],
+            ['Outlook stuck on disconnected after password reset']),
+
+        $a('When multi-factor prompts keep coming back on your phone', 'Why your phone keeps asking you to approve sign-ins, and how to make it stop.', 'Accounts and Passwords', ['Troubleshooting', 'Mobile', 'Security'],
+            '<p>A prompt you didn\'t start is a warning - <strong>deny it</strong> and call us, someone may have your password.</p>'
+            . '<p>If the prompts are yours but keep looping, it is usually the phone\'s mail app or Teams using an old sign-in:</p>'
+            . $steps(['Open the Authenticator app and check the time on your phone is set automatically.', 'In the Outlook and Teams apps, sign out and sign in again.', 'If you changed your password recently, update it in each app that asks.', 'Restart the phone.'])
+            . '<p>If it still loops, tell us which apps are open and what the prompt says.</p>',
+            ['all'], 9, 6, null, 167, [], [$yes, $yes, [0, 'Prompts stopped for a day and came back.'], $yes],
+            ['Multi factor prompts looping on mobile']),
+
+        $a('A slow computer - what to try first', 'Quick things that speed up a slow computer, and what to tell us if they don\'t.', 'Devices', ['Quick Fix', 'Self-Service'],
+            $steps(['Restart it - choose Restart, not Shut down.', 'Close browser tabs you don\'t need - each one uses memory.', 'Check for updates waiting to install, and let them finish.', 'Make sure you have space left - Settings &gt; System &gt; Storage.'])
+            . '<p>If it is still slow, open a ticket saying when it started and what is slow - starting up, one program, or everything. We can see what it is doing from here.</p>',
+            ['all'], 14, 12, 5, 242, [], [$yes, $yes, $yes, $yes, $yes],
+            ['Workstation running very slowly since last week']),
+
+        // Clients by client tag
+        $a('What your managed service covers', 'What is included in your managed service agreement, and what is billed as extra work.', 'Policies', ['Policy'],
+            '<h5>Included</h5>' . $list(['Help desk support for your staff, remote and on site', 'Monitoring, patching and antivirus on every managed computer and server', 'Backups of your servers and Microsoft 365, checked daily', 'Moves, adds and changes for existing staff', 'A quarterly review with us'])
+            . '<h5>Billed separately</h5>' . $list(['New hardware and software, and setting it up', 'Projects - office moves, new servers, migrations', 'Work on devices we don\'t manage', 'After-hours work you ask for that isn\'t an emergency'])
+            . '<p>Not sure if something is covered? Ask before we start - we always quote first.</p>',
+            ['tags' => ['Managed']], 20, 12, 7, 133,
+            [12 => ['What is included in your managed service.', '<h5>Included</h5><ul><li>Help desk support</li><li>Monitoring and patching</li><li>Backups</li></ul>']],
+            [$yes, $yes, $yes]),
+
+        $a('Reaching us after hours', 'Who to call outside business hours, and what counts as an emergency.', 'Getting Help', ['How-To'],
+            '<p>Your agreement includes after-hours support for emergencies. Call our main number and choose the on-call option - it rings the engineer on call, who calls you back within 30 minutes.</p>'
+            . '<h5>An emergency is</h5>' . $list(['The whole office, or a site, can\'t work', 'A server or the internet connection is down', 'A suspected security incident - ransomware, a hacked account'])
+            . '<p>Everything else, open a ticket and we pick it up first thing.</p>',
+            ['tags' => ['After Hours Support']], 18, 12, 4, 64, [], [$yes, $yes]),
+
+        $a('Nextcloud - when files stop syncing', 'Fix a Nextcloud desktop client that has stopped syncing on one computer.', 'Files and Sharing', ['Troubleshooting'],
+            '<p>The Nextcloud icon by the clock shows how syncing is going - a red cross or a pause sign means it has stopped.</p>'
+            . $steps(['Click the icon and check it says you are signed in - sign in again if it asks.', 'If it says paused, choose <strong>Resume sync</strong>.', 'Look under <strong>Not synced</strong> for files with problems - a name with characters like : or ? won\'t sync, rename it.', 'Quit Nextcloud and start it again from the Start menu.'])
+            . '<p>Still stuck? Open a ticket with a screenshot of the Nextcloud window.</p>',
+            ['tags' => ['Hosting']], 11, 12, null, 58, [], [$yes, [0, 'Mine said the server was unreachable.']],
+            ['Nextcloud sync stuck on one machine']),
+
+        $a('Sending sensitive information securely', 'How to send records, ID documents and financial details safely, as your compliance requirements expect.', 'Security', ['Security', 'Policy'],
+            '<p>Some information can\'t go out as an ordinary email: patient or client records, ID documents, bank and card details.</p>'
+            . $list(['Type <strong>[secure]</strong> at the start of the subject line - the email is encrypted, and the person reads it after confirming their address', 'For files, share a OneDrive link to specific people, with an expiry date, rather than attaching them', 'Never put card numbers or passwords in an email at all'])
+            . '<p>If you sent something to the wrong person, tell us straight away - we may be able to recall it, and you may need to report it.</p>',
+            ['tags' => ['Compliance']], 13, 6, 5, 104, [], [$yes, $yes, $yes, [0, 'Does [secure] work from the phone app too?']]),
+
+        $a('Working alongside your in-house IT team', 'How we split the work with your own IT staff, and how to raise things with us.', 'Policies', ['Policy'],
+            '<p>On a co-managed agreement your own IT team stays the first point of contact for your staff. We look after the infrastructure, security and backups, and back your team up on anything they pass to us.</p>'
+            . $list(['Your IT team raises tickets with us through the portal, like anyone else', 'We tell them about changes we make, before we make them', 'Anything urgent, they call us directly'])
+            . '<p>Your account manager reviews the split with your IT lead every quarter.</p>',
+            ['tags' => ['Co-Managed']], 15, 12, 6, 37),
+
+        // Named clients
+        $a('Ravenwood - imaging workstation won\'t open X-rays', 'What to check when the imaging software can\'t open patient X-rays in an operatory.', 'Devices', ['Troubleshooting', 'Known Issue'],
+            '<p>The imaging software reads X-rays from the imaging server. When it can\'t reach it, images show as a grey box or the software says the image store is unavailable.</p>'
+            . $steps(['Check the other operatory - if theirs works too, it is this workstation; if not, call us straight away.', 'Close the imaging software and the patient chart, and open them again.', 'Restart the workstation.'])
+            . '<p>Don\'t restart the imaging server yourself, even out of hours - call us. If the sensor itself won\'t take images, Meridian Dental Systems look after that: their number is on the sticker on the sensor\'s box.</p>',
+            ['clients' => ['Ravenwood Dental Group']], 8, 6, 1, 41, [], [[1, ''], [1, '']]),
+
+        $a('Kestrel - connecting a shop floor tablet to the production Wi-Fi', 'Get a shop floor tablet onto the production network so it can reach the machine schedules.', 'Network and Wi-Fi', ['How-To'],
+            '<p>Shop floor tablets use the production Wi-Fi, not the office or guest network - only it reaches the machine schedules and the CNC file share.</p>'
+            . $steps(['On the tablet, open Wi-Fi settings and choose the production network.', 'Sign in with the tablet\'s own account, from the label on its back - not your own.', 'Open the schedule app and check today\'s jobs load.'])
+            . '<p>New tablets have to be added by us first - open a ticket with its serial number before it goes on the floor.</p>',
+            ['clients' => ['Kestrel Precision Manufacturing']], 6, 12, null, 19),
+
+        $a('Harbor Point - signing in with your security key', 'Use your hardware security key to sign in to your computer and the core banking system.', 'Accounts and Passwords', ['How-To', 'Security'],
+            '<p>Every member of staff signs in with a hardware security key as well as their password - your examiners expect it.</p>'
+            . $steps(['Plug the key into a USB port, or hold it to the reader.', 'Type your PIN for the key when asked.', 'Touch the gold disc on the key when it flashes.'])
+            . '<p>Keep the key on your lanyard, never in the computer when you leave it. Lost or forgotten it? Your branch manager has a temporary key and we can register it in a few minutes.</p>',
+            ['clients' => ['Harbor Point Credit Union']], 10, 6, 3, 88, [], [$yes, $yes, $yes]),
+
+        $a('Summit Ridge - showing your screen on the classroom display', 'Cast your laptop to the classroom display, and what to do when it won\'t connect.', 'Phones and Meetings', ['How-To'],
+            $steps(['Make sure your laptop is on the staff Wi-Fi.', 'Press <strong>Windows + K</strong> and choose the room\'s display - its name is on the label under the screen.', 'Enter the code shown on the display if it asks.'])
+            . '<p>If it isn\'t listed, turn the display off and on with its remote, wait a minute and try again. Sound plays from the display once connected - check the display\'s own volume.</p>',
+            ['clients' => ['Summit Ridge Charter School']], 7, 12, null, 156, [], [$yes, $yes, [0, 'Room 14 display never shows up in the list.'], $yes]),
+
+        $a('Blue Mountain - taproom card terminal offline', 'Get a card terminal in the taproom taking payments again.', 'Network and Wi-Fi', ['Troubleshooting', 'Quick Fix'],
+            $steps(['Check the terminal\'s screen - <strong>No connection</strong> means the network, anything else call the payment provider.', 'Turn the terminal off and on with its power button.', 'Check the network cable at the back of its dock is clicked in.', 'Use the spare terminal behind the bar while you wait.'])
+            . '<p>If both terminals are offline, the taproom\'s internet may be down - call us.</p>',
+            ['clients' => ['Blue Mountain Brewing Co']], 5, 12, null, 27),
+
+        // Anyone - every portal, and the public help center when it is on
+        $a('Service status and planned maintenance', 'Where we post outages and planned maintenance, and how much notice we give.', 'Getting Help', ['How-To'],
+            '<p>We post anything affecting more than one client - outages at a provider we rely on, and our own planned maintenance - on our status page and email the contacts at each client affected.</p>'
+            . $list(['Planned maintenance is out of hours, with at least 48 hours notice', 'During an outage we update every 30 minutes until it is fixed', 'Once it is fixed we say what happened and what we are changing'])
+            . '<p>Something not working that isn\'t on the status page? Tell us - we may not know yet.</p>',
+            ['public'], 21, 12, 9, 523, [], [[1, '', 'public'], [1, '', 'public'], [1, '', 'public'], [0, 'Link to the status page please', 'public'], [1, '', 'public']]),
+
+        $a('Is this email really from us?', 'How we contact you, and what we will never ask for - so you can spot someone pretending to be us.', 'Security', ['Security'],
+            '<p>Criminals sometimes pretend to be IT support. We will <strong>never</strong>:</p>'
+            . $list(['Ask for your password, or a code from your phone', 'Ask you to install remote control software we haven\'t mentioned in a ticket', 'Ask you to buy gift cards or make an urgent payment', 'Call out of the blue saying your computer has a virus'])
+            . '<p>Emails about your tickets come from our help desk address and quote the ticket number. If you are not sure, hang up or don\'t reply, and call us on the number you already have.</p>',
+            ['public'], 17, 12, 4, 309, [], [[1, '', 'public'], [1, '', 'public'], [1, '', 'public']]),
+
+        // Agents only
+        $a('Resetting a user\'s MFA methods', 'Clear a user\'s registered sign-in methods so they can set up a new phone.', 'Internal Procedures', ['How-To', 'Microsoft 365'],
+            '<p>Only after confirming who they are - call them back on the number in their contact record, never one they give you.</p>'
+            . $steps(['In the Entra admin center, open <strong>Users</strong> and the user.', 'Choose <strong>Authentication methods</strong>, then <strong>Require re-register multifactor authentication</strong>.', 'Revoke their sessions.', 'Note in the ticket how you confirmed who they were.'])
+            . '<p>Ask them to set up the new phone straight away - see the client article on moving an authenticator to a new phone.</p>',
+            ['agents'], 12, 12, 2, 0),
+
+        $a('Escalating a circuit fault to the provider', 'What to have ready, and how to chase it, when a client\'s internet circuit is down.', 'Internal Procedures', ['How-To'],
+            $steps(['Confirm it is the circuit - the router\'s WAN is down, and the provider\'s equipment shows no sync.', 'Find the circuit ID and the provider\'s support line in the client\'s documentation.', 'Open the fault with the provider and put their reference in the ticket.', 'Set the ticket to Waiting on Vendor and update the client every hour.'])
+            . '<p>If the client has failover, check it took over, and tell them what will be slower until the circuit is back.</p>',
+            ['agents'], 15, 12, 10, 0),
+
+        $a('On call - what counts as urgent', 'Which calls to deal with overnight, and which can wait for the morning.', 'Internal Procedures', ['Policy'],
+            '<p>Pick up and work it now:</p>' . $list(['A whole site down, or a server', 'A suspected security incident', 'Anything a client with after-hours support calls in as critical'])
+            . '<p>Log it and leave it for the morning queue:</p>' . $list(['One user, with a way around it', 'Password resets, unless they can\'t work on a night shift', 'Requests and questions'])
+            . '<p>Hand over anything still open at the morning stand-up.</p>',
+            ['agents'], 13, 6, 3, 0),
+
+        // Drafts
+        $a('Imaging server share drops after Windows updates', 'Written up from a solved ticket - the imaging share went missing after the monthly updates. Check it before publishing.', 'Devices', ['Known Issue', 'Troubleshooting'],
+            '<p>After the monthly Windows updates, the imaging server sometimes comes back without its share, and the operatory workstations can\'t open X-rays.</p>'
+            . $steps(['Check the imaging service has started on the server.', 'Check the share is there and its permissions are unchanged.', 'Restart the imaging service, then check from one operatory.'])
+            . '<p>We now hold the updates on this server for a week and restart it by hand, out of clinic hours.</p>',
+            ['draft'], 1, 0, null, 0),
+
+        $a('Using the new guest Wi-Fi sign-in page', 'How visitors get online now the guest Wi-Fi has a sign-in page.', 'Network and Wi-Fi', ['How-To'],
+            '<p>Visitors join the guest network as before, and their phone or laptop opens a sign-in page. They enter their name and email address and accept the terms, and they are online for the day.</p>'
+            . '<p>If the page doesn\'t appear, open any website and it will.</p>',
+            ['draft'], 0, 12, null, 0),
+
+        // Archived
+        $a('Upgrading to Windows 11 - what to expect', 'What changes when your computer moves to Windows 11, and how long it takes.', 'Devices', ['How-To'],
+            '<p>We are moving every managed computer to Windows 11 over the next few months, a few each evening. Your files, programs and settings stay as they are.</p>'
+            . $list(['It happens overnight - leave the computer on and plugged in', 'The Start button is in the middle of the taskbar now', 'The first sign-in takes a few minutes longer'])
+            . '<p>Anything not working afterwards? Open a ticket and mention the upgrade.</p>',
+            ['all'], 23, 0, null, 612, [], [$yes, $yes, $yes, $yes], [], 4),
+
+    ];
+}
+
+// ------------------------------
+// demoKbCategoryId
+// A Knowledge Base category by name - the Categories pack's own, with its
+// colour, icon and order, when this install doesn't have it yet. Left in
+// place on removal, as demoCategoryId()'s are.
+// ------------------------------
+function demoKbCategoryId($mysqli, $name) {
+    static $cache = [];
+    if (isset($cache[$name])) {
+        return $cache[$name];
+    }
+    $id = starterCategoryId($mysqli, $name, 'kb');
+    if (!$id) {
+        foreach (starterContentCategories() as $category) {
+            if ($category['type'] === 'kb' && $category['name'] === $name) {
+                $id = starterInsert($mysqli, 'categories', [
+                    'category_name' => $category['name'],
+                    'category_type' => 'kb',
+                    'category_color' => $category['color'],
+                    'category_icon' => $category['icon'],
+                    'category_description' => $category['description'],
+                    'category_order' => $category['order'],
+                ]);
+                break;
+            }
+        }
+    }
+    return $cache[$name] = $id;
+}
+
+// ------------------------------
+// demoKbArticleIds
+// The demo's articles here, archived or not - title|summary => id.
+// ------------------------------
+function demoKbArticleIds($mysqli) {
+    $ids = [];
+    if (!mysqli_num_rows(mysqli_query($mysqli, "SHOW TABLES LIKE 'kb_articles'"))) {
+        return $ids;
+    }
+    foreach (demoDataKbArticles() as $article) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT kb_article_id FROM kb_articles WHERE kb_article_title = '" . escapeSql($article['name']) . "'
+            AND kb_article_summary = '" . escapeSql($article['description']) . "' LIMIT 1"));
+        if ($row) {
+            $ids[$article['name'] . '|' . $article['description']] = intval($row['kb_article_id']);
+        }
+    }
+    return $ids;
+}
+
+// ------------------------------
+// demoKbSearchMisses
+// What the demo clients' staff, and visitors to the public help center,
+// searched for and didn't find - query, client name ('' for the help
+// center), searches, days ago first and last.
+// ------------------------------
+function demoKbSearchMisses() {
+    return [
+        ['guest wifi password', 'Ravenwood Dental Group', 6, 70, 3],
+        ['scan to email', 'Kestrel Precision Manufacturing', 4, 52, 9],
+        ['out of office', 'Blackburn and Meyer LLP', 3, 40, 12],
+        ['voicemail pin', 'Harbor Point Credit Union', 2, 33, 18],
+        ['vpn', 'Sinclair Property Group', 5, 61, 2],
+        ['new starter form', 'Delaney Construction', 2, 25, 11],
+        ['chromebook', 'Summit Ridge Charter School', 7, 80, 1],
+        ['shared calendar', 'Ironbridge Architects', 2, 20, 6],
+        ['remote support', '', 9, 85, 1],
+        ['pricing', '', 4, 60, 8],
+    ];
+}
+
+// ------------------------------
+// demoBuildKnowledgeBase
+// The demo's Knowledge Base articles (demoDataKbArticles()) that aren't here
+// - each with who can read it, its tags, older versions, reads and feedback,
+// and a reply on the demo tickets it answers linking to it - and the
+// searches that found nothing. Once each: an article already here, and a
+// search already logged, is left alone.
+// ------------------------------
+function demoBuildKnowledgeBase($mysqli, $context, &$counts) {
+
+    if (!mysqli_num_rows(mysqli_query($mysqli, "SHOW TABLES LIKE 'kb_articles'"))) {
+        return;
+    }
+
+    $user_id = $context['user_id'];
+    $clients = array_flip(array_map('mb_strtolower', demoDataClients($mysqli)));
+    $here = demoKbArticleIds($mysqli);
+
+    foreach (demoDataKbArticles() as $index => $article) {
+        if (isset($here[$article['name'] . '|' . $article['description']])) {
+            continue;
+        }
+
+        // Months ago, as days - so nothing lands past today whatever day of the month it is
+        $made = demoDateTime($article['made'] * 30 + 2 + $index % 9, 10, ($index * 7) % 60);
+        $audience = $article['audience'];
+        $kind = isset($audience[0]) ? $audience[0] : (isset($audience['tags']) ? 'tags' : 'clients');
+        $published = $kind !== 'draft';
+        $visibility = ['all' => 'clients', 'tags' => 'clients', 'clients' => 'clients', 'public' => 'public'][$kind] ?? 'agents';
+        $versions = $article['versions'];
+        krsort($versions);
+
+        // What it says now, and when it last changed - the newest of its versions is when it was last edited
+        $updated = $versions ? demoDateTime(max(1, min(array_keys($versions)) * 30 - 20), 14, 30) : null;
+        $category_id = demoKbCategoryId($mysqli, $article['category']);
+        $fields = [
+            'kb_article_title' => $article['name'],
+            'kb_article_summary' => $article['description'],
+            'kb_article_content' => $article['content'],
+            'kb_article_content_raw' => kbArticleContentRaw($article['name'], $article['description'], $article['content']),
+            'kb_article_category_id' => $category_id,
+            'kb_article_visibility' => $visibility,
+            'kb_article_all_clients' => $kind === 'all' ? 1 : 0,
+            'kb_article_review_months' => intval($article['review']),
+            'kb_article_views' => intval($article['views']),
+            'kb_article_created_at' => $made,
+            'kb_article_created_by' => $user_id,
+        ];
+        if ($published) {
+            $fields['kb_article_published_at'] = date('Y-m-d H:i:s', strtotime($made . ' +2 hours'));
+        }
+        if ($updated) {
+            $fields['kb_article_updated_at'] = $updated;
+            $fields['kb_article_updated_by'] = $user_id;
+        }
+        if ($article['reviewed'] !== null) {
+            $fields['kb_article_reviewed_at'] = demoDateTime($article['reviewed'] * 30 + 3, 11, 0);
+            $fields['kb_article_reviewed_by'] = $user_id;
+        }
+        if ($article['archived'] !== null) {
+            $fields['kb_article_archived_at'] = demoDateTime($article['archived'] * 30 + 1, 16, 0);
+        }
+        $kb_article_id = starterInsert($mysqli, 'kb_articles', $fields, ['kb_article_content']);
+        $counts['kb']++;
+
+        // Who it is for
+        if ($kind === 'tags') {
+            demoAttachTags($mysqli, 'kb_article_client_tags', 'kb_article_id', 'tag_id', $kb_article_id, 1, $audience['tags']);
+        }
+        $readers = [];
+        if ($kind === 'clients') {
+            foreach ($audience['clients'] as $client_name) {
+                $client_id = intval($clients[mb_strtolower($client_name)] ?? 0);
+                if ($client_id) {
+                    demoLink($mysqli, 'kb_article_clients', 'kb_article_id', $kb_article_id, 'client_id', $client_id);
+                }
+            }
+        }
+        demoAttachTags($mysqli, 'kb_article_tags', 'kb_article_id', 'tag_id', $kb_article_id, 13, $article['tags']);
+
+        // What it said before, oldest first - each dated when it was written, the first when the article was
+        $first = true;
+        foreach ($versions as $months_ago => $version) {
+            starterInsert($mysqli, 'kb_article_versions', [
+                'kb_article_version_title' => $article['name'],
+                'kb_article_version_summary' => $version[0],
+                'kb_article_version_content' => $version[1],
+                'kb_article_version_created_at' => $first ? $made : demoDateTime($months_ago * 30 + 5, 10, 0),
+                'kb_article_version_created_by' => $user_id,
+                'kb_article_version_kb_article_id' => $kb_article_id,
+            ], ['kb_article_version_content']);
+            $first = false;
+        }
+
+        // What its readers said - portal contacts of clients who can read it, or visitors to the help center
+        if ($published && $article['feedback'] && demoKbTablesReady($mysqli)) {
+            $contacts = [];
+            $sql = mysqli_query($mysqli, "SELECT contact_id, contact_client_id FROM contacts
+                WHERE contact_archived_at IS NULL AND contact_email <> '' AND contact_client_id IN (" . implode(',', array_map('intval', $clients ? array_values($clients) : [0])) . ")
+                ORDER BY contact_id");
+            while ($row = mysqli_fetch_row($sql)) {
+                $contacts[] = [intval($row[0]), intval($row[1])];
+            }
+            $readable = demoKbReadableClients($mysqli, $kb_article_id);
+            $contacts = array_values(array_filter($contacts, function ($contact) use ($readable) {
+                return isset($readable[$contact[1]]);
+            }));
+            foreach ($article['feedback'] as $n => $feedback) {
+                $public = ($feedback[2] ?? '') === 'public';
+                if (!$public && !$contacts) {
+                    continue;
+                }
+                $contact = $public ? [0, 0] : $contacts[($index * 5 + $n * 3) % count($contacts)];
+                $at = demoDateTime(max(1, 3 + (($index * 11 + $n * 17) % 150)), 9 + $n % 8, ($n * 13) % 60);
+                if (strtotime($at) < strtotime($made)) {
+                    $at = date('Y-m-d H:i:s', strtotime($made . " +" . ($n + 1) . " days"));
+                }
+                $row = [
+                    'kb_article_feedback_kb_article_id' => $kb_article_id,
+                    'kb_article_feedback_helpful' => intval($feedback[0]),
+                    'kb_article_feedback_source' => $public ? 'public' : 'portal',
+                    'kb_article_feedback_contact_id' => $contact[0],
+                    'kb_article_feedback_client_id' => $contact[1],
+                    'kb_article_feedback_created_at' => $at,
+                ];
+                if ($public) {
+                    $row['kb_article_feedback_ip'] = '203.0.113.' . (10 + ($index * 7 + $n) % 200);
+                }
+                if ($feedback[1] !== '') {
+                    $row['kb_article_feedback_comment'] = $feedback[1];
+                }
+                // Some of the "no"s have been looked at
+                if (!$feedback[0] && $index % 2 === 0) {
+                    $row['kb_article_feedback_dealt_at'] = date('Y-m-d H:i:s', strtotime($at . ' +1 day'));
+                    $row['kb_article_feedback_dealt_by'] = $user_id;
+                }
+                starterInsert($mysqli, 'kb_article_feedback', $row);
+            }
+        }
+
+        // The demo tickets it answers, after it went out, get a reply linking to it
+        if ($published && $article['tickets'] && $article['archived'] === null) {
+            $readable = $kind === 'public' ? null : demoKbReadableClients($mysqli, $kb_article_id);
+            $url = $kind === 'public' ? kbPublicUrl($kb_article_id, $article['name']) : kbPortalArticleUrl($kb_article_id);
+            $subjects = implode(', ', array_map(function ($subject) {
+                return "'" . escapeSql($subject) . "'";
+            }, $article['tickets']));
+            $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_client_id, ticket_created_at, ticket_resolved_at FROM tickets
+                WHERE ticket_subject IN ($subjects) AND ticket_created_at > '" . $fields['kb_article_published_at'] . "'
+                AND ticket_client_id IN (" . implode(',', array_map('intval', $clients ? array_values($clients) : [0])) . ")");
+            while ($ticket = mysqli_fetch_assoc($sql)) {
+                if ($readable !== null && !isset($readable[intval($ticket['ticket_client_id'])])) {
+                    continue;
+                }
+                $at = strtotime($ticket['ticket_created_at'] . ' +25 minutes');
+                if (!empty($ticket['ticket_resolved_at']) && $at >= strtotime($ticket['ticket_resolved_at'])) {
+                    $at = (strtotime($ticket['ticket_created_at']) + strtotime($ticket['ticket_resolved_at'])) / 2;
+                }
+                starterInsert($mysqli, 'ticket_replies', [
+                    'ticket_reply' => '<p>This walks through it step by step, for next time:</p><p><a href="' . escapeHtml($url) . '">' . escapeHtml($article['name']) . '</a></p>',
+                    'ticket_reply_type' => 'Public',
+                    'ticket_reply_by' => $user_id,
+                    'ticket_reply_ticket_id' => intval($ticket['ticket_id']),
+                    'ticket_reply_created_at' => date('Y-m-d H:i:s', intval($at)),
+                ], ['ticket_reply']);
+            }
+        }
+    }
+
+    // What was searched for and not found
+    if (demoKbTablesReady($mysqli)) {
+        foreach (demoKbSearchMisses() as $miss) {
+            $client_id = $miss[1] === '' ? 0 : intval($clients[mb_strtolower($miss[1])] ?? 0);
+            if ($miss[1] !== '' && !$client_id) {
+                continue;
+            }
+            mysqli_query($mysqli, "INSERT IGNORE INTO kb_search_misses SET kb_search_miss_query = '" . escapeSql($miss[0]) . "',
+                kb_search_miss_source = '" . ($client_id ? 'portal' : 'public') . "', kb_search_miss_client_id = $client_id,
+                kb_search_miss_searches = " . intval($miss[2]) . ", kb_search_miss_first_at = '" . demoDateTime($miss[3], 10, 15) . "',
+                kb_search_miss_last_at = '" . demoDateTime($miss[4], 14, 40) . "'");
+        }
+    }
+}
+
+// The demo clients who can read an article - [client_id => true] (kbClientSql(), whether or not it is published).
+function demoKbReadableClients($mysqli, $kb_article_id) {
+    $out = [];
+    $kb_article_id = intval($kb_article_id);
+    $clients = demoDataClients($mysqli);
+    foreach (array_keys($clients) as $client_id) {
+        $client_id = intval($client_id);
+        $sql = "SELECT 1 FROM kb_articles WHERE kb_article_id = $kb_article_id AND (kb_article_visibility = 'public' OR (kb_article_visibility = 'clients' AND (kb_article_all_clients = 1
+            OR EXISTS (SELECT 1 FROM kb_article_clients kc WHERE kc.kb_article_id = kb_articles.kb_article_id AND kc.client_id = $client_id)
+            OR EXISTS (SELECT 1 FROM kb_article_client_tags kt JOIN client_tags ct ON ct.tag_id = kt.tag_id WHERE kt.kb_article_id = kb_articles.kb_article_id AND ct.client_id = $client_id))))";
+        if (mysqli_num_rows(mysqli_query($mysqli, $sql))) {
+            $out[$client_id] = true;
+        }
+    }
+    return $out;
+}
+
+// Has the database the Knowledge Base's feedback and search tables (database 3.9.7)? Asked of the tables - the demo loads with the module off too.
+function demoKbTablesReady($mysqli) {
+    static $ready = null;
+    return $ready ?? ($ready = mysqli_num_rows(mysqli_query($mysqli, "SHOW TABLES LIKE 'kb_search_misses'")) > 0);
+}
+
 // ------------------------------
 function demoDataSpecs() {
     return [
@@ -3823,7 +5392,7 @@ function demoDataSpecs() {
             'recurring_ticket' => 'Monthly maintenance visit - Ravenwood Dental',
             'project' => ['Imaging server replacement', 'Replace the end of life imaging server and migrate the patient imaging database with no clinic downtime.'],
             'vendors' => [
-                ['Keystone Business Fiber', 'Primary internet circuit and failover', '412-555-0140', 'keystonefiber.example', '4 hour response', 'Circuit ID is recorded in the site runbook. Support will not talk to anyone not on the authorised list.'],
+                ['Keystone Business Fiber', 'Primary internet circuit and failover', '412-555-0140', 'keystonefiber.example', '4 hour response', 'Circuit ID is recorded in the site runbook. Support will not talk to anyone not on the authorized list.'],
                 ['Meridian Dental Systems', 'Patient records and imaging platform', '412-555-0145', 'meridiandental.example', '8x5 support', 'Vendor manages the application, we manage the box it runs on.'],
             ],
             'fleet' => ['Firewall/Router' => 1, 'Switch' => 2, 'Access Point' => 4, 'Server' => 2, 'Desktop' => 14, 'Laptop' => 3, 'Printer' => 3, 'Phone' => 8],
@@ -3851,7 +5420,7 @@ function demoDataSpecs() {
             'recurring_ticket' => 'Monthly maintenance visit - Kestrel Precision',
             'project' => ['Plant Two network rebuild', 'Replace the unmanaged switching in Plant Two, add VLAN separation for shop floor equipment and extend wireless to the yard.'],
             'vendors' => [
-                ['Lakeshore Telecom', 'Fibre circuits for both plants', '814-555-0175', 'lakeshoretelecom.example', 'Next business day', 'Two circuits, one per plant, on separate accounts. Both account numbers are in the runbook.'],
+                ['Lakeshore Telecom', 'Fiber circuits for both plants', '814-555-0175', 'lakeshoretelecom.example', 'Next business day', 'Two circuits, one per plant, on separate accounts. Both account numbers are in the runbook.'],
                 ['Foundry ERP Systems', 'Production and scheduling platform', '814-555-0178', 'foundryerp.example', '8x5 support', 'They push server side updates without warning. Ask for release notes.'],
             ],
             'fleet' => ['Firewall/Router' => 2, 'Switch' => 6, 'Access Point' => 8, 'Server' => 3, 'Virtual Machine' => 4, 'Desktop' => 22, 'Laptop' => 9, 'Printer' => 4, 'Phone' => 14, 'Camera' => 6],
@@ -3901,10 +5470,10 @@ function demoDataSpecs() {
             'tags' => ['Managed', 'Compliance', 'Cyber Insurance', 'After Hours Support', 'Multi Site', 'Key Account'],
             'notes' => 'Regulated environment. Change control paperwork is required before anything touches the core banking network.',
             'account_note' => 'Annual examination in the autumn - documentation and restore evidence must be current before then.',
-            'review_note' => 'Examiners asked for firewall rule documentation last year. Standardisation project is meant to close that off.',
+            'review_note' => 'Examiners asked for firewall rule documentation last year. Standardization project is meant to close that off.',
             'onsite_visit' => 'Branch equipment and compliance check',
             'recurring_ticket' => 'Monthly maintenance visit - Harbor Point CU',
-            'project' => ['Branch firewall standardisation', 'Bring both branches onto the same firewall platform with central logging and documented rule sets for the examination.'],
+            'project' => ['Branch firewall standardization', 'Bring both branches onto the same firewall platform with central logging and documented rule sets for the examination.'],
             'vendors' => [
                 ['Northcoast Data Services', 'Core banking platform hosting', '216-555-0122', 'northcoastdata.example', '24/7 with 1 hour response', 'Change control forms go through them 5 working days ahead.'],
                 ['Cuyahoga Business Fiber', 'Branch circuits and failover', '216-555-0125', 'cuyahogafiber.example', '4 hour response', 'Both branches, separate accounts, both with 4G failover.'],
@@ -4013,7 +5582,7 @@ function demoDataSpecs() {
             'review_note' => 'Nextcloud went in during onboarding to replace a consumer file sync account. Staff have taken to it well.',
             'onsite_visit' => 'Onboarding discovery visit',
             'recurring_ticket' => 'Monthly maintenance visit - Aurora Wellness',
-            'project' => ['Documentation and standardisation', 'Finish discovery, document the environment, standardise endpoint protection and get backups verified.'],
+            'project' => ['Documentation and standardization', 'Finish discovery, document the environment, standardize endpoint protection and get backups verified.'],
             'vendors' => [
                 ['Mountaineer Connect', 'Internet and managed wifi', '304-555-0133', 'mountaineerconnect.example', '4 hour response', 'They installed the original wireless. We have taken over the controller.'],
             ],
@@ -4087,7 +5656,7 @@ function demoDataSpecs() {
             'second_site' => null,
             'age_days' => 760, 'seats' => 8, 'servers' => 1, 'build' => 1, 'billing' => 'managed',
             'balance' => 'clear', 'hosting' => [['Web Hosting - Standard', 1, 25.00, 'Church website and service times, hosted with nightly backup', 0], ['Email Hosting - Per Mailbox', 8, 4.50, 'Staff and volunteer mailboxes with filtering', 0]],
-            'lead' => 0, 'favorite' => 0, 'tax' => 'PA Sales Tax',
+            'lead' => 0, 'favorite' => 0, 'tax' => '', 'tax_exempt' => ['75-0012847', '+2 years'],
             'mail_platform' => 'Google Workspace', 'cert_issuer' => "Let's Encrypt",
             'tags' => ['Managed', 'Non Profit', 'Block Hours'],
             'notes' => 'Non profit rate. Mostly volunteers on the machines, so the build is locked down and simple.',
@@ -4118,13 +5687,13 @@ function demoDataSpecs() {
             'mail_platform' => 'Microsoft 365', 'cert_issuer' => 'DigiCert',
             'tags' => ['Managed', 'Compliance', 'Cyber Insurance', 'Key Account'],
             'notes' => 'Carrier portals drive everything. Browser and certificate problems are most of the ticket volume.',
-            'account_note' => 'They sell cyber cover themselves, so their own posture gets scrutinised. Keep the evidence current.',
+            'account_note' => 'They sell cyber cover themselves, so their own posture gets scrutinized. Keep the evidence current.',
             'review_note' => 'Passed their own carrier audit last quarter with no findings. Worth repeating the same evidence pack.',
             'onsite_visit' => 'Office equipment and carrier portal check',
             'recurring_ticket' => 'Monthly maintenance visit - Verity Insurance',
             'project' => null,
             'vendors' => [
-                ['Allegheny Business Fiber', 'Office internet and failover', '412-555-0158', 'alleghenyfiber.example', '4 hour response', 'Primary fibre with a 4G backup that has never been tested under load.'],
+                ['Allegheny Business Fiber', 'Office internet and failover', '412-555-0158', 'alleghenyfiber.example', '4 hour response', 'Primary fiber with a 4G backup that has never been tested under load.'],
                 ['Carrier Gateway Systems', 'Insurance carrier portal aggregator', '412-555-0159', 'carriergateway.example', '8x5 support', 'Browser fussy. Keep one machine on the known good version.'],
             ],
             'fleet' => ['Firewall/Router' => 1, 'Switch' => 2, 'Access Point' => 3, 'Server' => 2, 'Desktop' => 15, 'Laptop' => 5, 'Printer' => 3, 'Phone' => 14],
@@ -4152,7 +5721,7 @@ function demoDataSpecs() {
             'recurring_ticket' => 'Monthly maintenance visit - Ironbridge Architects',
             'project' => ['Drawing archive storage expansion', 'Expand the storage pool and restructure the drawing archive so the older projects move to slower storage without breaking links.'],
             'vendors' => [
-                ['South Side Fibre', 'Studio internet - symmetric line for large uploads', '412-555-0193', 'southsidefibre.example', '4 hour response', 'Symmetric line chosen for upload speed. Do not let anyone downgrade it.'],
+                ['South Side Fiber', 'Studio internet - symmetric line for large uploads', '412-555-0193', 'southsidefibre.example', '4 hour response', 'Symmetric line chosen for upload speed. Do not let anyone downgrade it.'],
             ],
             'fleet' => ['Firewall/Router' => 1, 'Switch' => 2, 'Access Point' => 3, 'Server' => 2, 'Virtual Machine' => 3, 'Desktop' => 12, 'Laptop' => 5, 'Printer' => 2, 'Phone' => 8],
             'people' => [
@@ -4197,17 +5766,17 @@ function demoDataSpecs() {
             'second_site' => null,
             'age_days' => 1320, 'seats' => 38, 'servers' => 3, 'build' => 1, 'billing' => 'managed',
             'balance' => 'clear', 'hosting' => [['Nextcloud Hosting - Instance', 1, 95.00, 'Staff and coursework file sharing', 0], ['Web Hosting - Standard', 1, 25.00, 'School website and newsletter archive', 0]],
-            'lead' => 0, 'favorite' => 0, 'tax' => 'Allegheny County Sales Tax',
+            'lead' => 0, 'favorite' => 0, 'tax' => '', 'tax_exempt' => ['75-0031906', '-20 days'],
             'mail_platform' => 'Google Workspace', 'cert_issuer' => "Let's Encrypt",
             'tags' => ['Co-Managed', 'Managed', 'Non Profit', 'Seasonal', 'Compliance'],
-            'notes' => 'Runs on open source deliberately - budget goes on staff, not licences. Quiet in July, chaotic in late August.',
+            'notes' => 'Runs on open source deliberately - budget goes on staff, not licenses. Quiet in July, chaotic in late August.',
             'account_note' => 'Everything big happens in the summer break. Nothing disruptive during term time, ever.',
             'review_note' => 'Linux desktop rollout finished last summer and cut the refresh budget substantially. Same again for the labs next year.',
             'onsite_visit' => 'Classroom and lab equipment check',
             'recurring_ticket' => 'Monthly maintenance visit - Summit Ridge Charter',
             'project' => ['Computer lab refresh', 'Rebuild both computer labs on the standard Linux image over the summer break, including the imaging server and the lab management tooling.'],
             'vendors' => [
-                ['Monroeville Municipal Fibre', 'School district connection', '412-555-0136', 'monroevillefibre.example', '4 hour response', 'Filtered connection required by policy. Filtering is theirs, not ours.'],
+                ['Monroeville Municipal Fiber', 'School district connection', '412-555-0136', 'monroevillefibre.example', '4 hour response', 'Filtered connection required by policy. Filtering is theirs, not ours.'],
                 ['Cornerstone Student Records', 'Student information system', '412-555-0137', 'cornerstonesis.example', '8x5 support', 'Hosted by the vendor. We hold administrative access only.'],
             ],
             'fleet' => ['Firewall/Router' => 1, 'Switch' => 5, 'Access Point' => 10, 'Server' => 2, 'Virtual Machine' => 4, 'Desktop' => 28, 'Laptop' => 12, 'Printer' => 5, 'Tablet' => 10, 'Camera' => 6],
@@ -4278,7 +5847,7 @@ function demoDataSpecs() {
             'city' => 'New Castle', 'state' => 'PA', 'zip' => '16101', 'area' => '724', 'street' => '900 Industrial Boulevard',
             'second_site' => null,
             'age_days' => 1400, 'seats' => 24, 'servers' => 2, 'build' => 1, 'billing' => 'managed',
-            'balance' => 'past_due', 'hosting' => [['Virtual Server Hosting', 2, 55.00, 'Two hosted guests for the file server and the licence server', 0], ['Offsite Backup Storage - Self Hosted', 1500, 0.09, 'Offsite backup for the machine programs, per GB', 0]],
+            'balance' => 'past_due', 'hosting' => [['Virtual Server Hosting', 2, 55.00, 'Two hosted guests for the file server and the license server', 0], ['Offsite Backup Storage - Self Hosted', 1500, 0.09, 'Offsite backup for the machine programs, per GB', 0]],
             'lead' => 0, 'favorite' => 0, 'tax' => 'PA Sales Tax',
             'mail_platform' => 'Microsoft 365', 'cert_issuer' => 'DigiCert',
             'tags' => ['Managed', 'After Hours Support', 'Past Due', 'At Risk'],
@@ -4289,7 +5858,7 @@ function demoDataSpecs() {
             'recurring_ticket' => 'Monthly maintenance visit - Corbin Machine Works',
             'project' => null,
             'vendors' => [
-                ['Lawrence County Fibre', 'Shop internet', '724-555-0171', 'lawrencefibre.example', 'Next business day', 'Reliable line. Support desk is small but good.'],
+                ['Lawrence County Fiber', 'Shop internet', '724-555-0171', 'lawrencefibre.example', 'Next business day', 'Reliable line. Support desk is small but good.'],
                 ['Precision Controls Group', 'CNC controller support', '724-555-0172', 'precisioncontrols.example', '8x5 support', 'They will not certify anything newer. Isolation is the mitigation.'],
             ],
             'fleet' => ['Firewall/Router' => 1, 'Switch' => 4, 'Access Point' => 4, 'Server' => 2, 'Virtual Machine' => 3, 'Desktop' => 18, 'Laptop' => 4, 'Printer' => 3, 'Phone' => 10, 'Camera' => 4],
@@ -4410,27 +5979,30 @@ function demoExpandProfile($spec) {
     }
 
     // Networks
+    // Name, description, VLAN, subnet, gateway, DNS, DNS, DHCP range, notes, type -
+    // the internet connection is added per client from its ISP (demoBuildClient)
     $networks = [
-        ['Office LAN', 'Staff workstations, printers and handsets', 10, '192.168.10.0', '192.168.10.1', '192.168.10.1', '1.1.1.1', '192.168.10.50 - 192.168.10.220', 'Static addressing above .240 is reserved and documented in the IP list.'],
-        ['Guest Wireless', 'Isolated guest access - no route to the office LAN', 40, '192.168.40.0', '192.168.40.1', '1.1.1.1', '9.9.9.9', '192.168.40.20 - 192.168.40.200', 'Client isolation is on. Password is rotated at each quarterly visit.'],
+        ['Office LAN', 'Staff workstations, printers and handsets', 10, '192.168.10.0/24', '192.168.10.1', '192.168.10.1', '1.1.1.1', '192.168.10.50 - 192.168.10.220', 'Static addressing above .240 is reserved and documented in the IP list.', 'LAN'],
+        ['Guest Wireless', 'Isolated guest access - no route to the office LAN', 40, '192.168.40.0/24', '192.168.40.1', '1.1.1.1', '9.9.9.9', '192.168.40.20 - 192.168.40.200', 'Client isolation is on. Password is rotated at each quarterly visit.', 'Guest'],
     ];
     if ($servers > 1) {
-        $networks[] = ['Server VLAN', 'Hypervisors, storage and management interfaces', 20, '192.168.20.0', '192.168.20.1', '192.168.20.1', '1.1.1.1', 'Static addressing only', 'No DHCP. Every address here is recorded against the asset.'];
+        $networks[] = ['Server VLAN', 'Hypervisors, storage and management interfaces', 20, '192.168.20.0/24', '192.168.20.1', '192.168.20.1', '1.1.1.1', 'Static addressing only', 'No DHCP. Every address here is recorded against the asset.', 'Servers'];
     }
     if (in_array($spec['type'], ['Manufacturing', 'Logistics'])) {
-        $networks[] = ['Equipment VLAN', 'Shop floor and warehouse equipment - no internet access', 30, '192.168.30.0', '192.168.30.1', '192.168.30.1', '1.1.1.1', '192.168.30.40 - 192.168.30.240', 'Outbound internet is blocked at the firewall by design. Do not "fix" this.'];
+        $networks[] = ['Equipment VLAN', 'Shop floor and warehouse equipment - no internet access', 30, '192.168.30.0/24', '192.168.30.1', '192.168.30.1', '1.1.1.1', '192.168.30.40 - 192.168.30.240', 'Outbound internet is blocked at the firewall by design. Do not "fix" this.', 'IoT'];
     }
 
     // Credentials - names line up with demoAssetCredentialName so the vault
     // entries attach to the kit they actually open
     $mail_admin_uri = $mail === 'Google Workspace' ? 'https://admin.google.com' : 'https://admin.microsoft.com';
+    // [name, description, uri, username, note, tags, starred, has 2FA, password last changed (days ago)]
     $credentials = [
-        ['Firewall Administrator', 'Edge firewall management interface', 'https://192.168.10.1', 'msp-admin', 'Local administrator on the edge firewall. Rotated at every quarterly review.', ['Firewall', 'Local Admin', 'Rotate Quarterly'], 1],
-        [$mail . ' Administrator', 'Tenant administration for mail and identity', $mail_admin_uri, 'msp-admin@' . $domain, 'Break glass administrator. MFA enforced - the token lives with the on call phone.', ['Microsoft 365', 'Domain Admin', 'Break Glass'], 1],
-        ['Hypervisor and Storage Administrator', $foss ? 'Proxmox VE and TrueNAS management' : 'Hypervisor and NAS management', 'https://192.168.20.10:8006', 'msp-admin', 'Root equivalent. Use the individual accounts for day to day work and this only for maintenance.', ['Hypervisor', 'Local Admin', 'Break Glass'], 0],
-        ['Network Controller', 'UniFi controller for switching and wireless', 'https://192.168.10.12', 'msp-' . strtolower($short), 'Controller runs on the management stack, not on site.', ['Switch', 'Wireless', 'Shared'], 0],
-        ['Backup Console', $foss ? 'Proxmox Backup Server and Synology Active Backup' : 'Backup platform for servers and endpoints', 'https://backup.example', 'msp-' . strtolower($short), 'Console login for restore requests and job monitoring.', ['Backup Console', 'Service Account'], 0],
-        ['Registrar and DNS', 'Domain registrar and DNS control panel', 'https://registrar.example', 'billing@' . $domain, 'Registrar account is in the client name with us as technical contact.', ['Registrar and DNS', 'Shared'], 0],
+        ['Firewall Administrator', 'Edge firewall management interface', 'https://192.168.10.1', 'msp-admin', 'Local administrator on the edge firewall. Rotated at every quarterly review.', ['Firewall', 'Local Admin', 'Rotate Quarterly'], 1, 0, 25],
+        [$mail . ' Administrator', 'Tenant administration for mail and identity', $mail_admin_uri, 'msp-admin@' . $domain, 'Break glass administrator. MFA enforced - the token lives with the on call phone.', ['Microsoft 365', 'Domain Admin', 'Break Glass'], 1, 1, 120],
+        ['Hypervisor and Storage Administrator', $foss ? 'Proxmox VE and TrueNAS management' : 'Hypervisor and NAS management', 'https://192.168.20.10:8006', 'msp-admin', 'Root equivalent. Use the individual accounts for day to day work and this only for maintenance.', ['Hypervisor', 'Local Admin', 'Break Glass'], 0, 0, 430],
+        ['Network Controller', 'UniFi controller for switching and wireless', 'https://192.168.10.12', 'msp-' . strtolower($short), 'Controller runs on the management stack, not on site.', ['Switch', 'Wireless', 'Shared'], 0, 0, 60],
+        ['Backup Console', $foss ? 'Proxmox Backup Server and Synology Active Backup' : 'Backup platform for servers and endpoints', 'https://backup.example', 'msp-' . strtolower($short), 'Console login for restore requests and job monitoring.', ['Backup Console', 'Service Account'], 0, 1, 210],
+        ['Registrar and DNS', 'Domain registrar and DNS control panel', 'https://registrar.example', 'billing@' . $domain, 'Registrar account is in the client name with us as technical contact.', ['Registrar and DNS', 'Shared'], 0, 1, 15],
     ];
 
     // Services - the last two entries say which asset types run it and which
@@ -4440,7 +6012,7 @@ function demoExpandProfile($spec) {
         : ['Managed Backup', 'Image level backup of ' . max(1, $servers) . ' servers with offsite copy', 'Backup', 'High', 'Offsite replication', 'Nightly job with a monthly test restore. Evidence is filed against the client documentation.', ['Server', 'Virtual Machine'], 'Backup Console'];
 
     $services = [
-        [$mail, 'Company mail, calendars and identity for ' . $seats . ' users', 'Email', 'High', 'Third party mailbox backup', 'Tenant administered by us. Licence count is reconciled against the monthly invoice.', ['Virtual Machine'], $mail . ' Administrator'],
+        [$mail, 'Company mail, calendars and identity for ' . $seats . ' users', 'Email', 'High', 'Third party mailbox backup', 'Tenant administered by us. License count is reconciled against the monthly invoice.', ['Virtual Machine'], $mail . ' Administrator'],
         $backup_service,
         ['Edge Firewall and Site VPN', 'Perimeter filtering, DNS filtering and the site to site tunnel', 'Network', 'High', 'Nightly config export', 'Config backup is pulled nightly. Rule changes go through a ticket, never verbally.', ['Firewall/Router'], 'Firewall Administrator'],
         ['Endpoint Protection and Monitoring', 'Agent based protection and monitoring across the fleet', 'Security', 'High', 'Vendor cloud console', 'Alerts raise tickets automatically. Patch compliance is reviewed at the maintenance visit.', ['Desktop', 'Laptop', 'Server'], 'Network Controller'],
@@ -4465,7 +6037,7 @@ function demoExpandProfile($spec) {
     // Software - the last two entries say which asset types it is installed on
     // and which credential administers it
     $software = [
-        [$mail === 'Google Workspace' ? 'Google Workspace Business Standard' : 'Microsoft 365 Business Premium', 'Per user licensing resold and managed', 'Current', 'Software as a Service (SaaS)', 'Subscription', $seats, 'Licence count is reviewed monthly against staff numbers.', ['Desktop', 'Laptop'], $mail . ' Administrator'],
+        [$mail === 'Google Workspace' ? 'Google Workspace Business Standard' : 'Microsoft 365 Business Premium', 'Per user licensing resold and managed', 'Current', 'Software as a Service (SaaS)', 'Subscription', $seats, 'License count is reviewed monthly against staff numbers.', ['Desktop', 'Laptop'], $mail . ' Administrator'],
         ['Endpoint Protection', 'Managed endpoint protection agent', 'Current', 'Security Software', 'Subscription', $seats + max(1, $servers), 'Covers workstations, laptops and servers.', ['Desktop', 'Laptop', 'Server'], 'Network Controller'],
     ];
     if ($foss) {
@@ -4473,7 +6045,7 @@ function demoExpandProfile($spec) {
         $software[] = ['Nextcloud', 'Self hosted file sync and share', '30', 'Web Application', 'Open Source', $seats, 'Runs in a container on the hypervisor. Updates are applied at the maintenance visit.', ['Virtual Machine'], 'Hypervisor and Storage Administrator'];
         $software[] = ['Proxmox Backup Server', 'Backup target for the virtual guests', '3.3', 'System Software', 'Subscription', max(1, $servers), 'Community repository on site, enterprise subscription on the management stack.', ['Server'], 'Backup Console'];
     } else {
-        $software[] = ['Synology Active Backup for Business', 'Server, endpoint and mailbox backup', 'Current', 'System Software', 'Perpetual', $seats + max(1, $servers), 'Licence is included with the NAS. Agent is deployed to every endpoint.', ['Server', 'Desktop', 'Laptop'], 'Backup Console'];
+        $software[] = ['Synology Active Backup for Business', 'Server, endpoint and mailbox backup', 'Current', 'System Software', 'Perpetual', $seats + max(1, $servers), 'License is included with the NAS. Agent is deployed to every endpoint.', ['Server', 'Desktop', 'Laptop'], 'Backup Console'];
     }
     $software[] = [$spec['vendors'][count($spec['vendors']) - 1][0] . ' Platform', $spec['vendors'][count($spec['vendors']) - 1][1], 'Vendor managed', 'Web Application', 'Subscription', $seats, 'Vendor supported - we hold the administrative access only.', ['Desktop'], ''];
 
@@ -4511,7 +6083,7 @@ function demoExpandProfile($spec) {
                 . '<h2>Vendors</h2>' . implode('', array_map(function ($vendor) {
                     return '<p><strong>' . $vendor[0] . '</strong> - ' . $vendor[1] . '. Response target: ' . $vendor[4] . '.</p>';
                 }, $spec['vendors']))
-                . '<h2>Client approvals</h2><p>Spend and downtime are approved by the authorised approver on the contact list. Do not take verbal approval from anyone else for work that will be billed.</p>',
+                . '<h2>Client approvals</h2><p>Spend and downtime are approved by the authorized approver on the contact list. Do not take verbal approval from anyone else for work that will be billed.</p>',
             0,
         ],
         [
@@ -4519,7 +6091,7 @@ function demoExpandProfile($spec) {
             'Client facing - how to raise a ticket and what to expect',
             '<h2>Raising a ticket</h2><p>Email the service desk or use the portal. Include what you were doing, what happened, and the name of the machine if you know it.</p>'
                 . '<h2>What happens next</h2><p>You will get an acknowledgement with a ticket number. Urgent issues are picked up first, and anything site wide is treated as urgent by default.</p>'
-                . '<h2>Approvals</h2><p>Work that will be billed outside the agreement is quoted first and needs approval from an authorised approver before we start.</p>',
+                . '<h2>Approvals</h2><p>Work that will be billed outside the agreement is quoted first and needs approval from an authorized approver before we start.</p>',
             1,
         ],
     ];
@@ -4543,7 +6115,7 @@ function demoExpandProfile($spec) {
         }
         $agreement[] = [
             $mail === 'Google Workspace' ? 'Google Workspace Business Standard' : 'Microsoft 365 Business Premium',
-            $seats, 22.00, 'Per user licence, resold and managed', 0,
+            $seats, 22.00, 'Per user license, resold and managed', 0,
         ];
         $agreement[] = ['Cloud Backup', max(1, $servers), 65.00, 'Offsite backup with monthly test restore', 0];
     }
@@ -4555,7 +6127,7 @@ function demoExpandProfile($spec) {
     }
 
     // Quotes in flight
-    $refresh_count = max(2, (int)floor($seats / 5));
+    $refresh_count = max(2, intval(floor($seats / 5)));
     $quotes = [
         ['Workstation refresh - machines past five years old', [
             ['Business Desktop', $refresh_count, 985.00, $foss ? 'Small form factor desktop supplied with Linux Mint and LibreOffice' : 'Small form factor desktop, 16GB memory, 512GB NVMe', 1],
@@ -4599,6 +6171,7 @@ function demoExpandProfile($spec) {
         'lead' => $spec['lead'],
         'favorite' => $spec['favorite'],
         'tax' => $spec['tax'],
+        'tax_exempt' => $spec['tax_exempt'] ?? null,
         'notes' => $spec['notes'],
         'account_note' => $spec['account_note'],
         'review_note' => $spec['review_note'],
@@ -4613,7 +6186,7 @@ function demoExpandProfile($spec) {
         'mail_platform' => $mail,
         'mail_servers' => $mail === 'Google Workspace' ? 'aspmx.l.google.example' : $domain . '.mail.protection.example',
         'web_host' => $foss ? 'Self hosted - Nextcloud and website on the hypervisor' : 'Vendor hosted',
-        'dns_host' => 'harbourdns.example',
+        'dns_host' => 'harbordns.example',
         'cert_issuer' => $spec['cert_issuer'],
         'credentials' => $credentials,
         'services' => $services,

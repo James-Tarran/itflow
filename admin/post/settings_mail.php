@@ -1,51 +1,199 @@
 <?php
 
+/*
+ * Admin > Settings > Mail (admin/settings_mail.php). Each tab's form saves on
+ * its own and comes back to its tab - Sending with the addresses and names
+ * emails come from, which were a tab of their own until 26.12.7, as the tests
+ * were; what changed is in the audit log, from
+ * what to what - passwords, the OAuth secret and the refresh token only as
+ * changed. Those are never sent to the page: left empty, they stay as saved.
+ * A server that isn't a name, a port that isn't one, an address that isn't an
+ * email address comes back to the tab saying so, and nothing is saved. Then
+ * the tests, the previews, and connecting Microsoft 365
+ * (admin/oauth_microsoft_mail_callback.php finishes that).
+ */
+
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
-// Saves and tests return to the tab they were submitted from (see settings_mail.php)
-$mail_tabs = ['sending', 'receiving', 'oauth', 'from', 'tests'];
+// Saves and tests return to the tab they were submitted from (see settings_mail.php) - a page
+// open from before 26.12.7, on From Addresses or Tests, to Sending
+$mail_tabs = ['sending', 'receiving', 'oauth', 'previews'];
 $mail_tab_redirect = 'settings_mail.php';
-if (isset($_POST['tab']) && in_array($_POST['tab'], $mail_tabs, true)) {
-    $mail_tab_redirect .= '?tab=' . $_POST['tab'];
+$mail_tab_posted = in_array($_POST['tab'] ?? '', ['from', 'tests'], true) ? 'sending' : ($_POST['tab'] ?? '');
+if (in_array($mail_tab_posted, $mail_tabs, true)) {
+    $mail_tab_redirect .= '?tab=' . $mail_tab_posted;
 }
+
+/*
+ * The addresses and names emails come from, as sent - an address that isn't
+ * one comes back saying so; a name is kept as typed, bar line breaks and the
+ * like. [before, after, errors], for what was sent.
+ */
+$mail_from_check = function (array $post) {
+    $columns = [];
+    foreach (['mail', 'invoice', 'ticket'] as $box) {
+        if (array_key_exists("config_{$box}_from_email", $post) || array_key_exists("config_{$box}_from_name", $post)) {
+            $columns[$box] = ["config_{$box}_from_email", "config_{$box}_from_name"];
+        }
+    }
+    $before = $columns ? settingsCurrent(array_merge(...array_values($columns))) : [];
+    $after = [];
+    $errors = [];
+    foreach ($columns as [$email_key, $name_key]) {
+        $email = trim((string) ($post[$email_key] ?? $before[$email_key]));
+        $name = trim(preg_replace('/\s+/u', ' ', preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string) ($post[$name_key] ?? $before[$name_key]))));
+        if (($problem = settingsEmailProblem($email)) !== '') {
+            $errors[$email_key] = $problem;
+        } elseif (mb_strlen($email) > 200) {
+            $errors[$email_key] = 'Up to 200 characters.';
+        }
+        if (mb_strlen($name) > 200) {
+            $errors[$name_key] = 'Up to 200 characters.';
+        }
+        $after[$email_key] = $email;
+        $after[$name_key] = $name;
+    }
+    return [$before, $after, $errors];
+};
 
 if (!defined('MICROSOFT_OAUTH_BASE_URL')) {
     define('MICROSOFT_OAUTH_BASE_URL', 'https://login.microsoftonline.com/');
 }
 
-if (isset($_POST['oauth_connect_microsoft_mail'])) {
+if (isset($_POST['edit_mail_smtp_settings']) || isset($_POST['edit_mail_imap_settings'])) {
 
     validateCSRFToken();
 
-    // Save the OAuth credential fields from this form so the auth flow uses the latest inputs
-    $config_mail_oauth_client_id     = escapeSql($_POST['config_mail_oauth_client_id'] ?? '');
-    $config_mail_oauth_client_secret = escapeSql($_POST['config_mail_oauth_client_secret'] ?? '');
-    $config_mail_oauth_tenant_id     = escapeSql($_POST['config_mail_oauth_tenant_id'] ?? $config_mail_oauth_tenant_id);
-    $config_mail_oauth_refresh_token = escapeSql($_POST['config_mail_oauth_refresh_token'] ?? '');
-    $config_mail_oauth_access_token  = escapeSql($_POST['config_mail_oauth_access_token'] ?? '');
+    $server = isset($_POST['edit_mail_smtp_settings']) ? 'smtp' : 'imap';
+    $before = settingsCurrent(array_map(function ($column) use ($server) {
+        return "config_{$server}_$column";
+    }, ['provider', 'host', 'port', 'encryption', 'username', 'password']));
 
-    // Clear the cached-token provider marker - a hand-pasted/refreshed access
-    // token here has an unknown resource audience (Outlook vs Graph), so force
-    // a fresh, correctly-scoped refresh on next use rather than trusting it.
-    mysqli_query($mysqli, "UPDATE settings SET
-        config_mail_oauth_client_id     = '$config_mail_oauth_client_id',
-        config_mail_oauth_client_secret = '$config_mail_oauth_client_secret',
-        config_mail_oauth_tenant_id     = '$config_mail_oauth_tenant_id',
-        config_mail_oauth_refresh_token = '$config_mail_oauth_refresh_token',
-        config_mail_oauth_access_token  = '$config_mail_oauth_access_token',
-        config_mail_oauth_access_token_provider = NULL
-        WHERE company_id = 1
-    ");
+    [$after, $errors] = settingsMailServerCheck($server, $before, $_POST);
 
-    // Check the SAVED providers (loaded from config at bootstrap), not $_POST —
-    // the provider dropdowns live in different forms and are never posted here
-    if ($config_imap_provider !== 'microsoft_oauth' && !in_array($config_smtp_provider, ['microsoft_oauth', 'microsoft_graph'], true)) {
-        flashAlert("Please set the SMTP or IMAP Provider to a Microsoft 365 option and save it before connecting.", 'error');
+    // Sending's pace - how many emails go out a minute (database 4.2.9, functions/mail_queue.php)
+    if ($server === 'smtp' && mailQueuePaceReady() && isset($_POST['config_mail_send_per_minute'])) {
+        $before += settingsCurrent(['config_mail_send_per_minute']);
+        $after['config_mail_send_per_minute'] = $before['config_mail_send_per_minute'];
+        $per_minute = trim((string) $_POST['config_mail_send_per_minute']);
+        if (!ctype_digit($per_minute) || intval($per_minute) < 1 || intval($per_minute) > 1000) {
+            $errors['config_mail_send_per_minute'] = 'A number from 1 to 1000.';
+        } else {
+            $after['config_mail_send_per_minute'] = intval($per_minute);
+        }
+    }
+
+    // Sending's Sent from - the addresses and names emails come from
+    if ($server === 'smtp') {
+        [$from_before, $from_after, $from_errors] = $mail_from_check($_POST);
+        $before += $from_before;
+        $after += $from_after;
+        $errors += $from_errors;
+    }
+
+    if ($errors) {
+        settingsRefuse('mail', $errors, $mail_tab_redirect);
+    }
+
+    settingsSave('mail', $before, $after);
+
+    redirect($mail_tab_redirect);
+
+}
+
+/*
+ * The OAuth app - its ID, secret and tenant and the permissions it has
+ * (Microsoft only; kept as saved while Microsoft isn't picked), and the refresh
+ * token. No ID forgets the app: its secret and token go too. A changed app or
+ * token makes what ITFlow last signed in with useless, so that is fetched
+ * afresh when next needed. Another app's ID needs its secret too - the one
+ * saved is the old app's.
+ * Connect Microsoft 365 saves the same way, then goes to Microsoft to sign in,
+ * asking for the permissions The app has says (functions/mail_graph.php).
+ */
+if (isset($_POST['edit_mail_oauth_settings']) || isset($_POST['oauth_connect_microsoft_mail'])) {
+
+    validateCSRFToken();
+
+    $before = settingsCurrent(['config_mail_oauth_client_id', 'config_mail_oauth_client_secret', 'config_mail_oauth_tenant_id', 'config_mail_oauth_refresh_token',
+        'config_mail_oauth_access_token', 'config_mail_oauth_access_token_expires_at', 'config_mail_oauth_permissions']);
+
+    $client_id = trim((string) ($_POST['config_mail_oauth_client_id'] ?? $before['config_mail_oauth_client_id']));
+    $secret = trim((string) ($_POST['config_mail_oauth_client_secret'] ?? ''));
+    $tenant = trim((string) ($_POST['config_mail_oauth_tenant_id'] ?? $before['config_mail_oauth_tenant_id']));
+    // A token pasted in with line breaks is still one token
+    $refresh_token = preg_replace('/\s+/', '', (string) ($_POST['config_mail_oauth_refresh_token'] ?? ''));
+
+    $errors = [];
+    if (preg_match('/\s/', $client_id)) {
+        $errors['config_mail_oauth_client_id'] = 'No spaces in it - copy it again from the app.';
+    } elseif (mb_strlen($client_id) > 255) {
+        $errors['config_mail_oauth_client_id'] = 'Up to 255 characters.';
+    }
+    $client_id_before = trim((string) $before['config_mail_oauth_client_id']);
+    if (mb_strlen($secret) > 255) {
+        $errors['config_mail_oauth_client_secret'] = 'Up to 255 characters.';
+    } elseif ($secret === '' && $client_id !== '' && strcasecmp($client_id, $client_id_before) !== 0) {
+        // A new app's ID with the saved secret kept - the secret is the old app's, and Microsoft refuses it (AADSTS7000215)
+        $errors['config_mail_oauth_client_secret'] = $client_id_before === '' ? 'The app\'s secret too.'
+            : 'The new app\'s secret too - the one saved belongs to the app this replaces.';
+    }
+    if ($tenant !== '' && (mb_strlen($tenant) > 255 || !preg_match('/^[A-Za-z0-9.-]+$/', $tenant))) {
+        $errors['config_mail_oauth_tenant_id'] = 'The Directory (tenant) ID, as 00000000-0000-0000-0000-000000000000 - or your domain, as example.onmicrosoft.com.';
+    } elseif ($tenant === '' && $client_id !== '' && isset($_POST['config_mail_oauth_tenant_id'])) {
+        // Only asked while Sending or Receiving is on Microsoft 365
+        $errors['config_mail_oauth_tenant_id'] = 'Microsoft 365 needs it - the Directory (tenant) ID, from the app registration\'s Overview.';
+    }
+    if ($errors) {
+        settingsRefuse('mail', $errors, $mail_tab_redirect);
+    }
+
+    $after = [
+        'config_mail_oauth_client_id' => $client_id,
+        'config_mail_oauth_client_secret' => $client_id === '' ? '' : ($secret !== '' ? $secret : (string) $before['config_mail_oauth_client_secret']),
+        'config_mail_oauth_tenant_id' => $tenant,
+        'config_mail_oauth_refresh_token' => $client_id === '' ? '' : ($refresh_token !== '' ? $refresh_token : (string) $before['config_mail_oauth_refresh_token']),
+    ];
+    foreach ($after as $column => $value) {
+        if (!settingsSame($before[$column], $value)) {
+            $after['config_mail_oauth_access_token'] = '';
+            $after['config_mail_oauth_access_token_expires_at'] = null;
+            break;
+        }
+    }
+    // What Connect asks Microsoft for - changing it changes nothing ITFlow signs in with
+    $after['config_mail_oauth_permissions'] = ($_POST['config_mail_oauth_permissions'] ?? $before['config_mail_oauth_permissions']) === 'exchange' ? 'exchange' : 'graph';
+
+    $changed = settingsWrite('settings', $before, $after);
+    // Graph is asked again too - the app may now have its permissions, or be another app (functions/mail_graph.php)
+    if (array_key_exists('config_mail_oauth_access_token', $after)) {
+        mailGraphForget();
+    }
+    // What it signed in with is only ever fetched - not something anyone changed
+    unset($changed['config_mail_oauth_access_token'], $changed['config_mail_oauth_access_token_expires_at']);
+    $lines = settingsChangeLines($before, $changed);
+
+    if (isset($_POST['edit_mail_oauth_settings'])) {
+        settingsSaid('mail', $lines);
         redirect($mail_tab_redirect);
     }
 
-    if (empty($config_mail_oauth_client_id) || empty($config_mail_oauth_client_secret) || empty($config_mail_oauth_tenant_id)) {
-        flashAlert("Missing Microsoft OAuth settings. Please provide Client ID, Client Secret, and Tenant ID first.", 'error');
+    // ---- Connect Microsoft 365 ----
+    if ($lines) {
+        settingsSaid('mail', $lines);
+    }
+
+    // The providers as saved - they are on the other tabs' forms
+    if ($config_imap_provider !== 'microsoft_oauth' && $config_smtp_provider !== 'microsoft_oauth') {
+        flashAlert("Set Sending or Receiving to Microsoft 365 and save it, then connect", 'error');
+        redirect($mail_tab_redirect);
+    }
+
+    $config_mail_oauth_client_id = $after['config_mail_oauth_client_id'];
+    $config_mail_oauth_client_secret = mailSecretOpen($after['config_mail_oauth_client_secret']);
+    $config_mail_oauth_tenant_id = $after['config_mail_oauth_tenant_id'];
+    if ($config_mail_oauth_client_id === '' || $config_mail_oauth_client_secret === '' || $config_mail_oauth_tenant_id === '') {
+        flashAlert("The app's client ID, secret and tenant ID first - then connect", 'error');
         redirect($mail_tab_redirect);
     }
 
@@ -63,38 +211,14 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
         $state = sha1(uniqid((string) mt_rand(), true));
     }
 
+    // Graph's permissions or Exchange's, as the app was given - the callback redeems the sign-in for the same
+    $way = $after['config_mail_oauth_permissions'];
+
     $_SESSION['mail_oauth_state'] = $state;
     $_SESSION['mail_oauth_state_expires_at'] = time() + 600;
+    $_SESSION['mail_oauth_way'] = $way;
 
-    // Azure AD rejects a scope request that spans more than one resource in a single
-    // call (AADSTS28000) - https://outlook.office.com and https://graph.microsoft.com
-    // are different resources, so only one can be requested per Connect click. Pick
-    // whichever *configured* resource hasn't actually been consented yet (tracked in
-    // config_mail_oauth_consented_resources) - not just whichever is configured, or
-    // this would keep re-requesting the same already-connected resource forever and
-    // never reach the other one.
-    $consented = array_filter(explode(',', (string) ($config_mail_oauth_consented_resources ?? '')));
-
-    $needs_outlook = ($config_imap_provider === 'microsoft_oauth' || $config_smtp_provider === 'microsoft_oauth')
-        && !in_array('outlook', $consented, true);
-    $needs_graph = ($config_smtp_provider === 'microsoft_graph')
-        && !in_array('graph', $consented, true);
-
-    if ($needs_graph) {
-        $resource = 'graph';
-        $scope = 'offline_access openid profile https://graph.microsoft.com/Mail.Send';
-    } elseif ($needs_outlook) {
-        $resource = 'outlook';
-        $scope = 'offline_access openid profile https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send';
-    } elseif (($config_imap_provider === 'microsoft_oauth' || $config_smtp_provider === 'microsoft_oauth' || $config_smtp_provider === 'microsoft_graph')) {
-        flashAlert("All required Microsoft 365 resources are already connected. If sending/receiving still fails, check mailbox-level permissions (e.g. Send As) rather than reconnecting.");
-        redirect($mail_tab_redirect);
-    } else {
-        flashAlert("No Microsoft 365 Sending or Receiving provider is configured.", 'error');
-        redirect($mail_tab_redirect);
-    }
-
-    $_SESSION['mail_oauth_resource'] = $resource;
+    $scope = mailMicrosoftConnectScope($way);
 
     $authorize_url = MICROSOFT_OAUTH_BASE_URL . rawurlencode($config_mail_oauth_tenant_id) . '/oauth2/v2.0/authorize?'
         . http_build_query([
@@ -104,148 +228,53 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
             'response_mode' => 'query',
             'scope' => $scope,
             'state' => $state,
-            'prompt' => 'consent',
+            // Which account to sign in as - not the consent screen, which a mailbox that may not approve apps can't get past even when an admin has
+            'prompt' => 'select_account',
         ], '', '&', PHP_QUERY_RFC3986);
 
-    logAudit("Settings", "Edit", "$session_name started Microsoft OAuth connect flow for mail settings");
+    logAudit("Settings", "Edit", "$session_name started connecting Microsoft 365 for mail" . ($way === 'graph' ? ' through Microsoft Graph' : ' by SMTP and IMAP'));
 
     redirect($authorize_url);
 }
 
-if (isset($_POST['edit_mail_smtp_settings'])) {
-
-    validateCSRFToken();
-
-    $config_smtp_provider            = escapeSql($_POST['config_smtp_provider']);
-    $config_smtp_host       = escapeSql($_POST['config_smtp_host'] ?? $config_smtp_host);
-    $config_smtp_port       = intval($_POST['config_smtp_port'] ?? $config_smtp_port);
-    $config_smtp_encryption = escapeSql($_POST['config_smtp_encryption'] ?? $config_smtp_encryption);
-    $config_smtp_username   = escapeSql($_POST['config_smtp_username'] ?? $config_smtp_username);
-    $config_smtp_password   = escapeSql($_POST['config_smtp_password'] ?? $config_smtp_password);
-
-    // The host/port/encryption/password inputs are hidden and disabled for OAuth
-    // providers, so they never post and the ?? fallbacks above keep whatever the
-    // install used before. Clear them instead: the endpoint is fixed by provider,
-    // and the stored values would otherwise be both wrong and unreachable from
-    // the settings page. The mailbox password is no longer used either.
-    if ($config_smtp_provider === 'google_oauth' || $config_smtp_provider === 'microsoft_oauth') {
-        $config_smtp_host       = '';
-        $config_smtp_port       = 0;
-        $config_smtp_encryption = '';
-        $config_smtp_password   = '';
-    }
-
-    mysqli_query($mysqli, "
-        UPDATE settings SET
-            config_smtp_provider              = '$config_smtp_provider',
-            config_smtp_host                  = '$config_smtp_host',
-            config_smtp_port                  = $config_smtp_port,
-            config_smtp_encryption            = '$config_smtp_encryption',
-            config_smtp_username              = '$config_smtp_username',
-            config_smtp_password              = '$config_smtp_password'
-        WHERE company_id = 1
-    ");
-
-    logAudit("Settings", "Edit", "$session_name edited SMTP settings");
-
-    flashAlert("SMTP Mail Settings updated");
-
-    redirect($mail_tab_redirect);
-
-}
-
-if (isset($_POST['edit_mail_imap_settings'])) {
-
-    validateCSRFToken();
-
-    $config_imap_provider            = escapeSql($_POST['config_imap_provider']);
-    $config_imap_host       = escapeSql($_POST['config_imap_host'] ?? $config_imap_host);
-    $config_imap_port       = intval($_POST['config_imap_port'] ?? $config_imap_port);
-    $config_imap_encryption = escapeSql($_POST['config_imap_encryption'] ?? $config_imap_encryption);
-    $config_imap_username   = escapeSql($_POST['config_imap_username'] ?? $config_imap_username);
-    $config_imap_password   = escapeSql($_POST['config_imap_password'] ?? $config_imap_password);
-
-    // Same as the SMTP handler above - the connection fields are hidden for OAuth
-    // providers and never post, so drop the leftovers rather than carrying them.
-    if ($config_imap_provider === 'google_oauth' || $config_imap_provider === 'microsoft_oauth') {
-        $config_imap_host       = '';
-        $config_imap_port       = 0;
-        $config_imap_encryption = '';
-        $config_imap_password   = '';
-    }
-
-    mysqli_query($mysqli, "
-        UPDATE settings SET
-            config_imap_provider              = '$config_imap_provider',
-            config_imap_host                  = '$config_imap_host',
-            config_imap_port                  = $config_imap_port,
-            config_imap_encryption            = '$config_imap_encryption',
-            config_imap_username              = '$config_imap_username',
-            config_imap_password              = '$config_imap_password'
-        WHERE company_id = 1
-    ");
-
-    logAudit("Settings", "Edit", "$session_name edited IMAP settings");
-
-    flashAlert("IMAP Mail Settings updated");
-
-    redirect($mail_tab_redirect);
-
-}
-
-if (isset($_POST['edit_mail_oauth_settings'])) {
-
-    validateCSRFToken();
-
-    $config_mail_oauth_client_id     = escapeSql($_POST['config_mail_oauth_client_id'] ?? '');
-    $config_mail_oauth_client_secret = escapeSql($_POST['config_mail_oauth_client_secret'] ?? '');
-    $config_mail_oauth_tenant_id     = escapeSql($_POST['config_mail_oauth_tenant_id'] ?? $config_mail_oauth_tenant_id);
-    $config_mail_oauth_refresh_token = escapeSql($_POST['config_mail_oauth_refresh_token'] ?? '');
-    $config_mail_oauth_access_token  = escapeSql($_POST['config_mail_oauth_access_token'] ?? '');
-
-    // Clear the cached-token provider marker and consented-resources tracking - a
-    // hand-pasted refresh/access token here has unknown provenance (which Microsoft
-    // resource(s) it's actually valid for), so force a fresh, correctly-scoped
-    // refresh and a fresh Connect click rather than trusting stale bookkeeping.
-    mysqli_query($mysqli, "UPDATE settings SET
-        config_mail_oauth_client_id     = '$config_mail_oauth_client_id',
-        config_mail_oauth_client_secret = '$config_mail_oauth_client_secret',
-        config_mail_oauth_tenant_id     = '$config_mail_oauth_tenant_id',
-        config_mail_oauth_refresh_token = '$config_mail_oauth_refresh_token',
-        config_mail_oauth_access_token  = '$config_mail_oauth_access_token',
-        config_mail_oauth_access_token_provider = NULL,
-        config_mail_oauth_consented_resources = NULL
-        WHERE company_id = 1
-    ");
-
-    logAudit("Settings", "Edit", "$session_name edited mail OAuth settings");
-    flashAlert("Mail OAuth Settings updated");
-    redirect($mail_tab_redirect);
-}
-
+// From Addresses' own Save, on a page open from before 26.12.7 - saved as Sending saves them
 if (isset($_POST['edit_mail_from_settings'])) {
 
     validateCSRFToken();
 
-    $config_mail_from_email = escapeSql(filter_var($_POST['config_mail_from_email'], FILTER_VALIDATE_EMAIL));
-    $config_mail_from_name = escapeSql(preg_replace('/[^a-zA-Z0-9\s]/', '', $_POST['config_mail_from_name']));
+    [$before, $after, $errors] = $mail_from_check($_POST);
+    if ($errors) {
+        settingsRefuse('mail', $errors, $mail_tab_redirect);
+    }
 
-    $config_invoice_from_email = escapeSql(filter_var($_POST['config_invoice_from_email'], FILTER_VALIDATE_EMAIL));
-    $config_invoice_from_name = escapeSql(preg_replace('/[^a-zA-Z0-9\s]/', '', $_POST['config_invoice_from_name']));
-
-    $config_quote_from_email = escapeSql(filter_var($_POST['config_quote_from_email'], FILTER_VALIDATE_EMAIL));
-    $config_quote_from_name = escapeSql(preg_replace('/[^a-zA-Z0-9\s]/', '', $_POST['config_quote_from_name']));
-
-    $config_ticket_from_email = escapeSql(filter_var($_POST['config_ticket_from_email'], FILTER_VALIDATE_EMAIL));
-    $config_ticket_from_name = escapeSql(preg_replace('/[^a-zA-Z0-9\s]/', '', $_POST['config_ticket_from_name']));
-
-    mysqli_query($mysqli,"UPDATE settings SET config_mail_from_email = '$config_mail_from_email', config_mail_from_name = '$config_mail_from_name', config_invoice_from_email = '$config_invoice_from_email', config_invoice_from_name = '$config_invoice_from_name', config_quote_from_email = '$config_quote_from_email', config_quote_from_name = '$config_quote_from_name', config_ticket_from_email = '$config_ticket_from_email', config_ticket_from_name = '$config_ticket_from_name' WHERE company_id = 1");
-
-    logAudit("Settings", "Edit", "$session_name edited mail from settings");
-
-    flashAlert("Mail From Settings updated");
+    settingsSave('mail', $before, $after);
 
     redirect($mail_tab_redirect);
+
+}
+
+// A copy of one of the previews (Admin > Mail > Previews), to the admin asking
+if (isset($_POST['send_email_preview'])) {
+
+    validateCSRFToken();
+
+    $key = (string) ($_POST['email'] ?? '');
+    $catalog = emailPreviewCatalog();
+    if (!isset($catalog[$key])) {
+        flashAlert('There is no such email', 'error');
+        redirect('settings_mail.php?tab=previews');
+    }
+    if (!emailReady()) {
+        flashAlert('Set up how mail is sent first, then send yourself a copy', 'error');
+        redirect('settings_mail.php?tab=previews&email=' . rawurlencode($key));
+    }
+    if (emailPreviewSendCopy($key, $session_email, stripslashes($session_name))) {
+        logAudit("Settings", "Edit", "$session_name sent themselves a preview of the " . escapeSql($catalog[$key]['group'] . ' - ' . $catalog[$key]['label']) . " email");
+        flashAlert('A copy of <strong>' . escapeHtml($catalog[$key]['label']) . '</strong> is queued to ' . escapeHtml($session_email));
+    } else {
+        flashAlert('The copy could not be sent - check your own email address in Your account', 'error');
+    }
+    redirect('settings_mail.php?tab=previews&email=' . rawurlencode($key));
 
 }
 
@@ -255,41 +284,21 @@ if (isset($_POST['test_email_smtp'])) {
 
     $test_email = intval($_POST['test_email']);
 
-    if($test_email == 1) {
-        $email_from = escapeSql($config_mail_from_email);
-        $email_from_name = escapeSql($config_mail_from_name);
-    } elseif ($test_email == 2) {
-        $email_from = escapeSql($config_invoice_from_email);
-        $email_from_name = escapeSql($config_invoice_from_name);
-    } elseif ($test_email == 3) {
-        $email_from = escapeSql($config_quote_from_email);
-        $email_from_name = escapeSql($config_quote_from_name);
-    } else {
-        $email_from = escapeSql($config_ticket_from_email);
-        $email_from_name = escapeSql($config_ticket_from_name);
+    // From the mailbox picked - the system's, billing's or tickets' (emailTestSend(), functions/email.php)
+    $mailbox = [1 => 'system', 2 => 'invoice'][$test_email] ?? 'ticket';
+    $to = trim((string) ($_POST['email_to'] ?? ''));
+
+    if (!emailReady()) {
+        flashAlert('Set up how mail is sent first, then send the test', 'error');
+        redirect($mail_tab_redirect);
     }
 
-    $email_to = escapeSql($_POST['email_to']);
-    $subject = "Test email from ITFlow";
-    $body = "This is a test email from ITFlow. If you are reading this, it worked!";
+    $sent = emailTestSend($to, $mailbox);
 
-    $data = [
-        [
-            'from' => $email_from,
-            'from_name' => $email_from_name,
-            'recipient' => $email_to,
-            'recipient_name' => 'Chap',
-            'subject' => $subject,
-            'body' => $body
-        ]
-    ];
-
-    $mail = addToMailQueue($data);
-
-    if ($mail === true) {
-        flashAlert("Test email queued! Check <strong>Admin &gt; Mail queue</strong>");
+    if ($sent) {
+        flashAlert('Test email queued - it goes within a minute. Watch it go in <strong>Maintenance &gt; Mail Queue</strong>');
     } else {
-        flashAlert("Failed to add test mail to queue", 'error');
+        flashAlert(escapeHtml($to) . " isn't an email address - nothing was queued", 'error');
     }
 
     redirect($mail_tab_redirect);
@@ -302,8 +311,14 @@ if (isset($_POST['test_email_imap'])) {
 
     $provider = escapeSql($config_imap_provider ?? '');
 
+    // Read through Microsoft Graph, the mailbox is tested that way - as the email parser reads it (functions/mail_graph.php)
+    if ($provider === 'microsoft_oauth' && ($graph_test = mailGraphMailboxTest($config_imap_username ?? '')) !== null) {
+        flashAlert($graph_test['ok'] ? escapeHtml($graph_test['message']) : '<strong>Mailbox test failed:</strong> ' . escapeHtml($graph_test['message']), $graph_test['ok'] ? 'success' : 'error');
+        redirect($mail_tab_redirect);
+    }
+
     $host       = $config_imap_host;
-    $port       = (int) $config_imap_port;
+    $port       = intval($config_imap_port);
     $encryption = strtolower(trim($config_imap_encryption)); // e.g. "ssl", "tls", "none"
     $username   = $config_imap_username;
     $password   = $config_imap_password;
@@ -315,7 +330,6 @@ if (isset($_POST['test_email_imap'])) {
     $config_mail_oauth_refresh_token           = $config_mail_oauth_refresh_token ?? '';
     $config_mail_oauth_access_token            = $config_mail_oauth_access_token ?? '';
     $config_mail_oauth_access_token_expires_at = $config_mail_oauth_access_token_expires_at ?? '';
-    $config_mail_oauth_access_token_provider   = $config_mail_oauth_access_token_provider ?? '';
 
     $is_oauth = ($provider === 'google_oauth' || $provider === 'microsoft_oauth');
 
@@ -333,7 +347,7 @@ if (isset($_POST['test_email_imap'])) {
     }
 
     if (empty($host) || empty($port) || empty($username)) {
-        flashAlert("<strong>IMAP connection failed:</strong> Missing host, port, or username.", 'error');
+        flashAlert("<strong>IMAP connection failed:</strong> Missing host, port, or username", 'error');
         redirect($mail_tab_redirect);
     }
 
@@ -373,11 +387,11 @@ if (isset($_POST['test_email_imap'])) {
     };
 
     if ($is_oauth) {
-        if (!empty($config_mail_oauth_access_token) && $config_mail_oauth_access_token_provider === $provider && !$token_is_expired($config_mail_oauth_access_token_expires_at)) {
+        if (!empty($config_mail_oauth_access_token) && !$token_is_expired($config_mail_oauth_access_token_expires_at)) {
             $password = $config_mail_oauth_access_token;
         } else {
             if (empty($config_mail_oauth_client_id) || empty($config_mail_oauth_client_secret) || empty($config_mail_oauth_refresh_token)) {
-                flashAlert("<strong>IMAP OAuth failed:</strong> Missing OAuth client credentials or refresh token.", 'error');
+                flashAlert("<strong>IMAP OAuth failed:</strong> Missing OAuth client credentials or refresh token", 'error');
                 redirect($mail_tab_redirect);
             }
 
@@ -390,7 +404,7 @@ if (isset($_POST['test_email_imap'])) {
                 ]);
             } else {
                 if (empty($config_mail_oauth_tenant_id)) {
-                    flashAlert("<strong>IMAP OAuth failed:</strong> Microsoft tenant ID is required.", 'error');
+                    flashAlert("<strong>IMAP OAuth failed:</strong> Microsoft tenant ID is required", 'error');
                     redirect($mail_tab_redirect);
                 }
 
@@ -400,40 +414,31 @@ if (isset($_POST['test_email_imap'])) {
                     'client_secret' => $config_mail_oauth_client_secret,
                     'refresh_token' => $config_mail_oauth_refresh_token,
                     'grant_type' => 'refresh_token',
-                    // Explicit scope: the shared refresh token may also carry Graph
-                    // (Mail.Send) consent if Sending is set to microsoft_graph, so an
-                    // unscoped refresh is ambiguous about which resource's token comes back.
-                    'scope' => 'https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access',
+                    'scope' => MAIL_MICROSOFT_EXCHANGE_SCOPE,
                 ]);
             }
 
             if (!$response['ok']) {
-                flashAlert("<strong>IMAP OAuth failed:</strong> Could not refresh access token.", 'error');
+                flashAlert("<strong>IMAP OAuth failed:</strong> Could not refresh access token", 'error');
                 redirect($mail_tab_redirect);
             }
 
             $json = json_decode($response['body'], true);
             if (!is_array($json) || empty($json['access_token'])) {
-                flashAlert("<strong>IMAP OAuth failed:</strong> Token response did not include an access token.", 'error');
+                flashAlert("<strong>IMAP OAuth failed:</strong> Token response did not include an access token", 'error');
                 redirect($mail_tab_redirect);
             }
 
             $password = $json['access_token'];
-            $expires_at = date('Y-m-d H:i:s', time() + (int)($json['expires_in'] ?? 3600));
+            $expires_at = date('Y-m-d H:i:s', time() + intval($json['expires_in'] ?? 3600));
             $refresh_token_to_save = $json['refresh_token'] ?? null;
 
-            $token_esc = mysqli_real_escape_string($mysqli, $password);
             $expires_at_esc = mysqli_real_escape_string($mysqli, $expires_at);
 
-            $refresh_sql = '';
-            if (!empty($refresh_token_to_save)) {
-                $refresh_token_esc = mysqli_real_escape_string($mysqli, $refresh_token_to_save);
-                $refresh_sql = ", config_mail_oauth_refresh_token = '{$refresh_token_esc}'";
-            }
+            // Sealed (functions/mail_secret.php)
+            $refresh_sql = !empty($refresh_token_to_save) ? ', ' . mailSecretSql('config_mail_oauth_refresh_token', $refresh_token_to_save) : '';
 
-            $provider_esc = mysqli_real_escape_string($mysqli, $provider);
-
-            mysqli_query($mysqli, "UPDATE settings SET config_mail_oauth_access_token = '{$token_esc}', config_mail_oauth_access_token_expires_at = '{$expires_at_esc}', config_mail_oauth_access_token_provider = '{$provider_esc}'{$refresh_sql} WHERE company_id = 1");
+            mysqli_query($mysqli, "UPDATE settings SET " . mailSecretSql('config_mail_oauth_access_token', $password) . ", config_mail_oauth_access_token_expires_at = '{$expires_at_esc}'{$refresh_sql} WHERE company_id = 1");
         }
     }
 
@@ -479,8 +484,8 @@ if (isset($_POST['test_oauth_token_refresh'])) {
 
     $provider = escapeSql($_POST['oauth_provider'] ?? '');
 
-    if (!in_array($provider, ['google_oauth', 'microsoft_oauth', 'microsoft_graph'], true)) {
-        flashAlert("OAuth token test failed: unsupported provider.", 'error');
+    if ($provider !== 'google_oauth' && $provider !== 'microsoft_oauth') {
+        flashAlert("OAuth token test failed: unsupported provider", 'error');
         redirect($mail_tab_redirect);
     }
 
@@ -490,34 +495,31 @@ if (isset($_POST['test_oauth_token_refresh'])) {
     $oauth_refresh_token = escapeSql($config_mail_oauth_refresh_token ?? '');
 
     if (empty($oauth_client_id) || empty($oauth_client_secret) || empty($oauth_refresh_token)) {
-        flashAlert("OAuth token test failed: missing client ID, client secret, or refresh token.", 'error');
+        flashAlert("OAuth token test failed: missing client ID, client secret, or refresh token", 'error');
         redirect($mail_tab_redirect);
     }
 
-    if (($provider === 'microsoft_oauth' || $provider === 'microsoft_graph') && empty($oauth_tenant_id)) {
-        flashAlert("OAuth token test failed: Microsoft tenant ID is required.", 'error');
+    if ($provider === 'microsoft_oauth' && empty($oauth_tenant_id)) {
+        flashAlert("OAuth token test failed: Microsoft tenant ID is required", 'error');
+        redirect($mail_tab_redirect);
+    }
+
+    // Microsoft 365: through Graph for what the app has its permission for, SMTP and IMAP only for the rest (functions/mail_graph.php)
+    if ($provider === 'microsoft_oauth') {
+        $check = mailMicrosoftCheck($config_smtp_provider === 'microsoft_oauth', $config_imap_provider === 'microsoft_oauth');
+        logAudit("Settings", "Edit", "$session_name tested OAuth token refresh for Microsoft 365 mail settings");
+        flashAlert(($check['ok'] ? 'OAuth token refresh successful for Microsoft 365. ' : '<strong>OAuth token test failed:</strong> ') . escapeHtml($check['message']), $check['ok'] ? 'success' : 'error');
         redirect($mail_tab_redirect);
     }
 
     $token_url = 'https://oauth2.googleapis.com/token';
-    if ($provider === 'microsoft_oauth' || $provider === 'microsoft_graph') {
-        $token_url = MICROSOFT_OAUTH_BASE_URL . rawurlencode($oauth_tenant_id) . "/oauth2/v2.0/token";
-    }
 
-    $refresh_fields = [
+    $post_fields = http_build_query([
         'client_id' => $oauth_client_id,
         'client_secret' => $oauth_client_secret,
         'refresh_token' => $oauth_refresh_token,
         'grant_type' => 'refresh_token',
-    ];
-
-    if ($provider === 'microsoft_graph') {
-        // Access tokens are resource-specific under the v2.0 endpoint, so ask
-        // explicitly for a Graph-scoped token.
-        $refresh_fields['scope'] = 'https://graph.microsoft.com/Mail.Send offline_access';
-    }
-
-    $post_fields = http_build_query($refresh_fields);
+    ]);
 
     $ch = curl_init($token_url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -539,35 +541,23 @@ if (isset($_POST['test_oauth_token_refresh'])) {
     $json = json_decode($raw_body, true);
 
     if (!is_array($json) || empty($json['access_token'])) {
-        flashAlert("OAuth token test failed: access token missing in provider response.", 'error');
+        flashAlert("OAuth token test failed: access token missing in provider response", 'error');
         redirect($mail_tab_redirect);
     }
 
-    $new_access_token = escapeSql($json['access_token']);
-    $new_expires_at = date('Y-m-d H:i:s', time() + (int)($json['expires_in'] ?? 3600));
-    $new_refresh_token = !empty($json['refresh_token']) ? escapeSql($json['refresh_token']) : '';
+    $new_access_token = (string) $json['access_token'];
+    $new_expires_at = date('Y-m-d H:i:s', time() + intval($json['expires_in'] ?? 3600));
+    $new_refresh_token = !empty($json['refresh_token']) ? (string) $json['refresh_token'] : '';
 
-    $new_access_token_esc = mysqli_real_escape_string($mysqli, $new_access_token);
     $new_expires_at_esc = mysqli_real_escape_string($mysqli, $new_expires_at);
 
-    $refresh_sql = '';
-    if (!empty($new_refresh_token)) {
-        $new_refresh_token_esc = mysqli_real_escape_string($mysqli, $new_refresh_token);
-        $refresh_sql = ", config_mail_oauth_refresh_token = '$new_refresh_token_esc'";
-    }
+    // Sealed (functions/mail_secret.php) - and as Microsoft or Google sent them: escapeSql() then mysqli_real_escape_string() escaped them twice
+    $refresh_sql = $new_refresh_token !== '' ? ', ' . mailSecretSql('config_mail_oauth_refresh_token', $new_refresh_token) : '';
 
-    $provider_esc = mysqli_real_escape_string($mysqli, $provider);
+    mysqli_query($mysqli, "UPDATE settings SET " . mailSecretSql('config_mail_oauth_access_token', $new_access_token) . ", config_mail_oauth_access_token_expires_at = '$new_expires_at_esc'$refresh_sql WHERE company_id = 1");
 
-    mysqli_query($mysqli, "UPDATE settings SET config_mail_oauth_access_token = '$new_access_token_esc', config_mail_oauth_access_token_expires_at = '$new_expires_at_esc', config_mail_oauth_access_token_provider = '$provider_esc'$refresh_sql WHERE company_id = 1");
+    logAudit("Settings", "Edit", "$session_name tested OAuth token refresh for Google Workspace mail settings");
 
-    $provider_label = 'Google Workspace';
-    if ($provider === 'microsoft_oauth') {
-        $provider_label = 'Microsoft 365 (SMTP)';
-    } elseif ($provider === 'microsoft_graph') {
-        $provider_label = 'Microsoft 365 (Graph API)';
-    }
-    logAudit("Settings", "Edit", "$session_name tested OAuth token refresh for $provider_label mail settings");
-
-    flashAlert("OAuth token refresh successful for $provider_label. Access token expires at $new_expires_at.");
+    flashAlert("OAuth token refresh successful for Google Workspace. Access token expires at " . formatDateTime($new_expires_at) . ".");
     redirect($mail_tab_redirect);
 }

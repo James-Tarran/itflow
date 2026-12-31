@@ -2,6 +2,9 @@
 
 // Variable assignment from POST (or: blank/from DB if updating)
 
+// The vendor being changed - none on a create
+$vendor_row = $vendor_row ?? null;
+
 if (isset($_POST['vendor_name'])) {
     $name = escapeSql($_POST['vendor_name']);
 } elseif ($vendor_row) {
@@ -26,13 +29,7 @@ if (isset($_POST['vendor_account_number'])) {
     $account_number = '';
 }
 
-if (isset($_POST['vendor_contact_name'])) {
-    $contact_name = escapeSql($_POST['vendor_contact_name']);
-} elseif ($vendor_row) {
-    $contact_name = mysqli_real_escape_string($mysqli, $vendor_row['vendor_contact_name']);
-} else {
-    $contact_name = '';
-}
+// The people at a vendor are api/v1/vendor_contacts/
 
 if (isset($_POST['vendor_phone_country_code'])) {
     $phone_country_code = preg_replace("/[^0-9]/", '', $_POST['vendor_phone_country_code']);
@@ -72,6 +69,22 @@ if (isset($_POST['vendor_website'])) {
     $website = mysqli_real_escape_string($mysqli, $vendor_row['vendor_website']);
 } else {
     $website = '';
+}
+
+if (isset($_POST['vendor_status_page'])) {
+    $status_page = preg_replace("(^https?://)", "", escapeSql($_POST['vendor_status_page']));
+} elseif ($vendor_row) {
+    $status_page = mysqli_real_escape_string($mysqli, (string) $vendor_row['vendor_status_page']);
+} else {
+    $status_page = '';
+}
+
+if (isset($_POST['vendor_portal'])) {
+    $portal = preg_replace("(^https?://)", "", escapeSql($_POST['vendor_portal']));
+} elseif ($vendor_row) {
+    $portal = mysqli_real_escape_string($mysqli, (string) $vendor_row['vendor_portal']);
+} else {
+    $portal = '';
 }
 
 if (isset($_POST['vendor_hours'])) {

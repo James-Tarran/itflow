@@ -31,6 +31,14 @@ if (isset($_POST['api_key_decrypt_password'])) {
     $api_key_decrypt_password = $_POST['api_key_decrypt_password']; // No sanitization
 }
 
+// A wrong decrypt password would save the username, password and 2FA key where nothing can read them back
+if ($api_key_decrypt_password !== '' && (isset($_POST['credential_username']) || isset($_POST['credential_password']) || isset($_POST['credential_otp_secret'])) && !apiDecryptPasswordOpens($api_key_decrypt_hash, $api_key_decrypt_password)) {
+    $return_arr['success'] = "False";
+    $return_arr['message'] = "api_key_decrypt_password is not the one set for this API key - nothing was saved.";
+    echo json_encode($return_arr);
+    exit();
+}
+
 if (isset($_POST['credential_name'])) {
     $name = escapeSql($_POST['credential_name']);
 } elseif (isset($credential_row) && isset($credential_row['credential_name'])) {
@@ -85,12 +93,52 @@ if (isset($_POST['credential_password'])) {
 }
 
 if (isset($_POST['credential_otp_secret'])) {
-    $otp_secret = escapeSql($_POST['credential_otp_secret']);
+    // Stored the way the agent side stores it - spaces and dashes out, an otpauth:// link down to its secret - and encrypted
+    $otp_seed = credentialOtpSeed($_POST['credential_otp_secret']);
+    $otp_secret = apiCredentialOtpEncrypt($otp_seed === false ? trim((string) $_POST['credential_otp_secret']) : $otp_seed, $api_key_decrypt_hash, $api_key_decrypt_password);
 } elseif (isset($credential_row) && isset($credential_row['credential_otp_secret'])) {
-    $otp_secret = mysqli_real_escape_string($mysqli, $credential_row['credential_otp_secret']);
+    $otp_secret = $credential_row['credential_otp_secret'];
 } else {
     $otp_secret = '';
 }
+
+// Kept in the client's own vault - credential_external_url, the link to the login there ('' keeps it in ITFlow
+// again). With one, no password or 2FA secret is kept, so sending either is an error rather than lost
+$external_url = '';
+if (credentialExternalReady()) {
+    if (isset($_POST['credential_external_url'])) {
+        $external_url = credentialExternalUrl($_POST['credential_external_url']);
+        if ($external_url === '' && trim((string) $_POST['credential_external_url']) !== '') {
+            $return_arr['success'] = "False";
+            $return_arr['message'] = "credential_external_url is not a link - send the login's https:// address in the vault, or '' to keep its password in ITFlow.";
+            echo json_encode($return_arr);
+            exit();
+        }
+    } elseif (isset($credential_row)) {
+        $external_url = credentialExternal($credential_row);
+    }
+}
+if ($external_url !== '') {
+    if (trim((string) ($_POST['credential_password'] ?? '')) !== '' || trim((string) ($_POST['credential_otp_secret'] ?? '')) !== '') {
+        $return_arr['success'] = "False";
+        $return_arr['message'] = "A credential kept in an external vault has no password or 2FA secret in ITFlow - send credential_external_url '' to keep them here instead. Nothing was saved.";
+        echo json_encode($return_arr);
+        exit();
+    }
+    $password = '';
+    $otp_secret = '';
+    $password_changed = false;
+}
+$external_url_sql = escapeSql($external_url);
+
+// Sent without the decrypt password, or the vault won't open with it - saving would blank them, so nothing is saved
+if ($username === false || $password === false || $otp_secret === false) {
+    $return_arr['success'] = "False";
+    $return_arr['message'] = "The username, password or 2FA key could not be encrypted - send api_key_decrypt_password, the one set for this API key. Nothing was saved.";
+    echo json_encode($return_arr);
+    exit();
+}
+$otp_secret = escapeSql($otp_secret);
 
 if (isset($_POST['credential_note'])) {
     $note = escapeSql($_POST['credential_note']);
@@ -108,14 +156,6 @@ if (isset($_POST['credential_favorite'])) {
     $favorite = 0;
 }
 
-if (isset($_POST['credential_contact_id'])) {
-    $contact_id = intval($_POST['credential_contact_id']);
-} elseif (isset($credential_row) && isset($credential_row['credential_contact_id'])) {
-    $contact_id = $credential_row['credential_contact_id'];
-} else {
-    $contact_id = 0;
-}
-
 if (isset($_POST['credential_vendor_id'])) {
     $vendor_id = intval($_POST['credential_vendor_id']);
 } elseif (isset($credential_row) && isset($credential_row['credential_vendor_id'])) {
@@ -124,18 +164,31 @@ if (isset($_POST['credential_vendor_id'])) {
     $vendor_id = 0;
 }
 
-if (isset($_POST['credential_asset_id'])) {
-    $asset_id = intval($_POST['credential_asset_id']);
-} elseif (isset($credential_row) && isset($credential_row['credential_asset_id'])) {
-    $asset_id = $credential_row['credential_asset_id'];
-} else {
-    $asset_id = 0;
-}
-
 if (isset($_POST['credential_software_id'])) {
     $software_id = intval($_POST['credential_software_id']);
 } elseif (isset($credential_row) && isset($credential_row['credential_software_id'])) {
     $software_id = $credential_row['credential_software_id'];
 } else {
+    $software_id = 0;
+}
+
+// The assets and contacts it is for, when sent - an array, or ids separated by commas - are the
+// whole list: create.php and update.php link exactly these (linkSet()). Left out, an
+// update leaves them as they are.
+$credential_ids_sent = function ($key) {
+    if (!array_key_exists($key, $_POST)) {
+        return null;
+    }
+    return array_values(array_filter(array_map('intval', is_array($_POST[$key]) ? $_POST[$key] : explode(',', (string) $_POST[$key]))));
+};
+$asset_ids = $credential_ids_sent('credential_asset_ids');
+$contact_ids = $credential_ids_sent('credential_contact_ids');
+
+// The assets, contacts, vendor and license have to be the credential's client's, as on the
+// form - another client's is dropped. The vendor and license are links (vendor_credentials,
+// software_credentials) that create.php and update.php add.
+$vendor_id = assetClientOwnedId('vendor', $vendor_id, $client_id);
+$software_id = intval($software_id);
+if ($software_id && !mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM software WHERE software_id = $software_id AND software_client_id = " . intval($client_id) . " LIMIT 1"))) {
     $software_id = 0;
 }

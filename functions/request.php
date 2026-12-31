@@ -98,7 +98,7 @@ function getOS($user_os) {
 function isMobile()
 {
     // Check if the user agent is a mobile device
-    return preg_match('/(android|avantgo|blackberry|bolt|boost|cricket|docomo|fone|hiptop|mini|opera mini|palm|phone|pie|tablet|up.browser|up.link|webos|wos)/i', $_SERVER['HTTP_USER_AGENT']);
+    return preg_match('/(android|avantgo|blackberry|bolt|boost|cricket|docomo|fone|hiptop|mini|opera mini|palm|phone|pie|tablet|up.browser|up.link|webos|wos)/i', $_SERVER['HTTP_USER_AGENT'] ?? '');
 }
 
 // Redirect Function
@@ -108,19 +108,51 @@ function redirect($url = null, $permanent = false) {
         $url = $_SERVER['HTTP_REFERER'] ?? 'index.php';
     }
 
+    // Asked for from a page that draws itself again in place (agent/js/ticket_live.js): where it would have gone, for it to
+    // decide - the same page again in place, anywhere else by going there. The message for it stays in the session
+    if (($_SERVER['HTTP_X_ITFLOW_LIVE'] ?? '') === '1' && !headers_sent()) {
+        header('Content-Type: application/json');
+        echo json_encode(['redirect' => (string) $url]);
+        exit;
+    }
+
     if (!headers_sent()) {
         header('Location: ' . $url, true, $permanent ? 301 : 302);
         exit;
     } else {
         // Fallback for headers already sent
-        echo "<script>window.location.href = '" . addslashes($url) . "';</script>";
-        echo '<noscript><meta http-equiv="refresh" content="0;url=' . htmlspecialchars($url) . '"></noscript>';
+        echo '<script>window.location.href = ' . json_encode((string) $url, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ';</script>';
+        echo '<noscript><meta http-equiv="refresh" content="0;url=' . escapeHtml($url) . '"></noscript>';
         exit;
     }
 }
 
-//Flash Alert Function
+/*
+ * A New Contact, New Location or New Vendor window opened by the + beside a picker in another
+ * window (quickAddButton(), js/quick_add.js) posts inline=1: answer it with the new record for the
+ * picker - ['ok' => true, 'value', 'label', 'message'] - or ['ok' => false, 'error'], in place of
+ * a message and a reload. Does nothing for an ordinary post.
+ */
+function inlineSaveAnswer(array $answer): void {
+    if (empty($_POST['inline'])) {
+        return;
+    }
+    header('Content-Type: application/json');
+    echo json_encode($answer);
+    exit;
+}
+
+/*
+ * The message after an action. One sentence ends without a full stop, two or more keep theirs -
+ * written that way, and held to it here for a message made elsewhere (a check's error, an exception).
+ */
 function flashAlert(string $message, string $type = 'success'): void {
+    $text = trim(preg_replace('/\s+/', ' ', preg_replace('/<[^>]*>/', ' ', $message)));
+    if (substr($message, -1) === '.' && substr($message, -3) !== '...' && !preg_match('/[.!?]["\')]?\s+["(]?[A-Z0-9]/', $text)) {
+        $message = substr($message, 0, -1);
+    }
     $_SESSION['alert_type'] = $type;
     $_SESSION['alert_message'] = $message;
+    // A new message carries no Undo until undoOffer() gives it one (functions/undo.php)
+    unset($_SESSION['alert_undo']);
 }

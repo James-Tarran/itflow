@@ -13,6 +13,10 @@ $sql = mysqli_query($mysqli, "SELECT task_name, ticket_client_id FROM tasks
 );
 
 $row = mysqli_fetch_assoc($sql);
+if (!$row) {
+    echo json_encode(['error' => 'That task no longer exists.']);
+    exit;
+}
 $task_name = escapeHtml($row['task_name']);
 $client_id = intval($row['ticket_client_id']);
 
@@ -25,8 +29,8 @@ ob_start();
 ?>
 
 <div class="modal-header bg-dark">
-    <h5 class="modal-title"><i class="fa fa-fw fa-shield-alt me-2"></i>New approver for task <?=$task_name?></h5>
-    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+    <h5 class="modal-title"><i class="fas fa-fw fa-shield-alt me-2"></i>Require Approval <span class="fw-normal text-white-50 ms-1"><?= $task_name ?></span></h5>
+    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
 <form action="post.php" method="post" autocomplete="off">
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
@@ -35,23 +39,23 @@ ob_start();
     <div class="modal-body">
 
         <div class="mb-3">
-            <label>Approval scope <strong class="text-danger">*</strong></label>
+            <label class="form-label">Approval comes from <strong class="text-danger">*</strong></label>
             <div class="input-group">
-                    <span class="input-group-text"><i class="fa fa-fw fa-layer-group"></i></span>
-                <select class="form-select" name="approval_scope" id="approval_scope" required>
-                    <option value="">Select scope...</option>
-                    <option value="internal">Internal</option>
-                    <option value="client">Client</option>
+                    <span class="input-group-text"><i class="fas fa-fw fa-layer-group"></i></span>
+                <select class="form-select select2" name="approval_scope" id="approval_scope" required>
+                    <option value="">- Select one -</option>
+                    <option value="internal">Our team</option>
+                    <option value="client">The client</option>
                 </select>
             </div>
         </div>
 
 
         <div class="mb-3 d-none" id="approval_type_wrapper">
-            <label>Who can approve? <strong class="text-danger">*</strong></label>
+            <label class="form-label">Who can approve? <strong class="text-danger">*</strong></label>
             <div class="input-group">
-                    <span class="input-group-text"><i class="fa fa-fw fa-user-check"></i></span>
-                <select class="form-select" name="approval_type" id="approval_type" required>
+                    <span class="input-group-text"><i class="fas fa-fw fa-user-check"></i></span>
+                <select class="form-select select2" name="approval_type" id="approval_type" required>
                     <!-- JS -->
                 </select>
             </div>
@@ -59,11 +63,11 @@ ob_start();
 
 
         <div class="mb-3 d-none" id="specific_user_wrapper">
-            <label>Select specific internal approver <strong class="text-danger">*</strong></label>
+            <label class="form-label">Agent <strong class="text-danger">*</strong></label>
             <div class="input-group">
-                    <span class="input-group-text"><i class="fa fa-fw fa-user-circle"></i></span>
+                    <span class="input-group-text"><i class="fas fa-fw fa-user-check"></i></span>
                 <select class="form-select select2" name="approval_required_user_id" id="specific_user_select">
-                    <option value="">Select user...</option>
+                    <option value="">- Select an agent -</option>
                 </select>
             </div>
         </div>
@@ -72,8 +76,8 @@ ob_start();
     </div>
 
     <div class="modal-footer">
-        <button type="submit" name="add_ticket_task_approver" class="btn btn-primary text-bold"><i class="fa fa-check me-2"></i>Save</button>
-        <button type="button" class="btn btn-light" data-bs-dismiss="modal"><i class="fa fa-times me-2"></i>Cancel</button>
+        <button type="submit" name="add_ticket_task_approver" class="btn btn-primary fw-bold"><i class="fas fa-check me-2"></i>Require Approval</button>
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal"><i class="fas fa-times me-2"></i>Cancel</button>
     </div>
 
 </form>
@@ -98,8 +102,6 @@ ob_start();
                 // new Option() assigns text, so nothing here is parsed as markup
                 select.appendChild(new Option(pair[1], pair[0]));
             });
-            // the selects are Tom Select enhanced, so it has to re-read them
-            refreshTomSelect(select);
         }
 
         scopeSelect.addEventListener('change', function () {
@@ -117,15 +119,15 @@ ob_start();
 
             if (scope === 'internal') {
                 setOptions(typeSelect, [
-                    ['', 'Select...'],
-                    ['any', 'Any internal reviewer'],
-                    ['specific', 'Specific agent']
+                    ['', '- Select one -'],
+                    ['any', 'Any other agent'],
+                    ['specific', 'A specific agent']
                 ]);
             }
 
             if (scope === 'client') {
                 setOptions(typeSelect, [
-                    ['', 'Select...'],
+                    ['', '- Select one -'],
                     ['any', 'Ticket contact'],
                     ['technical', 'Technical contacts'],
                     ['billing', 'Billing contacts']
@@ -157,7 +159,7 @@ ob_start();
                     return res.json();
                 })
                 .then(function (data) {
-                    var pairs = [['', 'Select user...']];
+                    var pairs = [['', '- Select a user -']];
                     data.users.forEach(function (u) {
                         pairs.push([u.user_id, u.user_name]);
                     });

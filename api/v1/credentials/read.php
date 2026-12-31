@@ -14,6 +14,14 @@ if (isset($_POST['api_key_decrypt_password'])) {
     $api_key_decrypt_password = $_POST['api_key_decrypt_password'];
 }
 
+// A wrong one used to answer success with every username and password false
+if ($api_key_decrypt_password !== '' && !apiDecryptPasswordOpens($api_key_decrypt_hash, $api_key_decrypt_password)) {
+    $return_arr['success'] = "False";
+    $return_arr['message'] = "api_key_decrypt_password is not the one set for this API key.";
+    echo json_encode($return_arr);
+    exit();
+}
+
 // Specific credential/login via ID (single)
 if (isset($_GET['credential_id']) && !empty($api_key_decrypt_password)) {
 
@@ -37,12 +45,27 @@ if ($sql && mysqli_num_rows($sql) > 0) {
     $return_arr['success'] = "True";
     $return_arr['count'] = mysqli_num_rows($sql);
 
-    $row = array();
-    while ($row = mysqli_fetch_assoc($sql)) {
+    $rows = mysqli_fetch_all($sql, MYSQLI_ASSOC);
+    // The assets and contacts each is for, as lists of ids
+    $links = credentialLinks(array_column($rows, 'credential_id'));
+    foreach ($rows as $row) {
         $row['credential_username'] = apiDecryptCredentialEntry($row['credential_username'], $api_key_decrypt_hash, $api_key_decrypt_password);
-        $row['credential_password'] = apiDecryptCredentialEntry($row['credential_password'], $api_key_decrypt_hash, $api_key_decrypt_password);
+        // None at all when it is kept in an external vault (credential_external_url)
+        $row['credential_password'] = (string) $row['credential_password'] === '' ? '' : apiDecryptCredentialEntry($row['credential_password'], $api_key_decrypt_hash, $api_key_decrypt_password);
+        $row['credential_otp_secret'] = apiCredentialOtpSecret($row['credential_otp_secret'], $api_key_decrypt_hash, $api_key_decrypt_password);
+        foreach (['asset', 'contact'] as $type) {
+            $ids = [];
+            foreach ($links[intval($row['credential_id'])] ?? [] as $link) {
+                if ($link[0] === $type) {
+                    $ids[] = $link[1];
+                }
+            }
+            sort($ids);
+            $row["credential_{$type}_ids"] = $ids;
+        }
         $return_arr['data'][] = $row;
     }
+    $return_arr['data'] = tagApiAttach($return_arr['data'], 'credential');
 
     echo json_encode($return_arr);
     exit();

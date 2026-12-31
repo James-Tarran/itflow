@@ -1,7 +1,6 @@
 node_modules
 config.php
 
-uploads/favicon.ico
 uploads/clients/*
 !uploads/clients/index.php
 uploads/custom/*
@@ -12,6 +11,7 @@ uploads/document_templates/*
 !uploads/document_templates/index.php
 uploads/expenses/*
 !uploads/expenses/index.php
+!uploads/expenses/.htaccess
 uploads/recurring_tickets/*
 !uploads/recurring_tickets/index.php
 uploads/settings/*
@@ -28,13 +28,23 @@ uploads/tickets/*
 !uploads/tickets/index.php
 uploads/ticket_templates/*
 !uploads/ticket_templates/index.php
+uploads/canned_responses/*
+!uploads/canned_responses/index.php
+!uploads/canned_responses/.htaccess
+uploads/quote_images/*
+!uploads/quote_images/index.php
+uploads/kb/*
+!uploads/kb/index.php
+uploads/mail_unprocessed/*
+!uploads/mail_unprocessed/index.php
+!uploads/mail_unprocessed/.htaccess
 .idea/*
-plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/HTML/*
-!plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/HTML/.gitkeep
-plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/URI/*
-!plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/URI/.gitkeep
-plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/CSS/*
-!plugins/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/CSS/.gitkeep
+libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/HTML/*
+!libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/HTML/.gitkeep
+libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/URI/*
+!libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/URI/.gitkeep
+libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/CSS/*
+!libs/htmlpurifier/standalone/HTMLPurifier/DefinitionCache/Serializer/CSS/.gitkeep
 .vscode/settings.json
 admin/custom/*
 !admin/custom/readme.php

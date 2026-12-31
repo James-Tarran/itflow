@@ -2,9 +2,19 @@
 
 /*
  * ITFlow - GET/POST request handler for client files/uploads
+ *
+ * Linking files to assets, contacts and documents lives in post/link.php.
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
+
+/** "2 documents and 3 files" - for the bulk messages. */
+function filesCountPhrase($document_count, $file_count) {
+    return implode(' and ', array_filter([
+        $document_count ? "<strong>$document_count</strong> document" . ($document_count === 1 ? '' : 's') : '',
+        $file_count ? "<strong>$file_count</strong> file" . ($file_count === 1 ? '' : 's') : '',
+    ])) ?: 'nothing';
+}
 
 if (isset($_POST['upload_files'])) {
 
@@ -12,96 +22,276 @@ if (isset($_POST['upload_files'])) {
 
     enforceUserPermission('module_support', 2);
 
-    // Sanitize and initialize inputs
-    $client_id   = intval($_POST['client_id']);
-    $folder_id   = intval($_POST['folder_id']);
-    $description = escapeSql($_POST['description']);
-    $contact_id = intval($_POST['contact_id'] ?? 0);
-    $asset_id = intval($_POST['asset_id'] ?? 0);
-    $client_dir  = "../uploads/clients/$client_id";
+    $client_id = intval($_POST['client_id']);
+    $description = escapeSql($_POST['description'] ?? '');
+    $client_dir = "../uploads/clients/$client_id";
 
     enforceClientAccess();
 
-    // Create client directory if it doesn't exist
+    // Only the client's own folder, contact, asset, license, location and vendor
+    $folder_id = folderOwnedId($_POST['folder_id'] ?? 0, $client_id);
+    $contact_id = assetClientOwnedId('contact', $_POST['contact_id'] ?? 0, $client_id);
+    $asset = linkRecord('asset', $_POST['asset_id'] ?? 0);
+    $asset_id = $asset && intval($asset['client_id']) === $client_id ? intval($asset['id']) : 0;
+    $software = linkRecord('software', $_POST['software_id'] ?? 0);
+    $software_id = $software && intval($software['client_id']) === $client_id ? intval($software['id']) : 0;
+    $location_id = assetClientOwnedId('location', $_POST['location_id'] ?? 0, $client_id);
+    $vendor_id = assetClientOwnedId('vendor', $_POST['vendor_id'] ?? 0, $client_id);
+
     if (!is_dir($client_dir)) {
         mkdir($client_dir, 0755, true);
     }
 
-    // Allowed file extensions list
-    $allowedExtensions = [
-        'jpg', 'jpeg', 'gif', 'png', 'webp', 'pdf', 'txt', 'md', 'doc', 'docx',
-        'odt', 'csv', 'xls', 'xlsx', 'ods', 'pptx', 'odp', 'zip', 'tar', 'gz',
-        'msg', 'json', 'wav', 'mp3', 'ogg', 'mov', 'mp4', 'av1', 'ovpn',
-        'cfg', 'ps1', 'vsdx', 'drawio', 'pfx', 'pages', 'numbers', 'unf', 'unifi',
-        'key', 'bat', 'stk', 'swb'
-    ];
+    $allowedExtensions = fileUploadExtensions();
 
-    // Loop through each uploaded file
-    foreach ($_FILES['file']['name'] as $index => $originalName) {
+    $uploaded = [];
+    $skipped = [];
+    $names = $_FILES['file']['name'] ?? [];
 
-        // Build a file array for this iteration
+    // A folder from the computer - each file's path under it, its folders made as needed (functions/files.php)
+    $upload_paths = (array) ($_POST['file_paths'] ?? []);
+    $upload_folders = [];
+    $folders_made = 0;
+    $folders_made_ids = [];
+
+    // .md files become documents, with the pictures uploaded with them (functions/markdown_upload.php) - unless kept as files
+    $markdown_on = empty($_POST['markdown_keep']) && documentMarkdownReady();
+    $markdown_ids = []; // the .md files and pictures of this upload
+
+    foreach ((array) $names as $index => $original_name) {
+
         $single_file = [
-            'name'     => $_FILES['file']['name'][$index],
-            'type'     => $_FILES['file']['type'][$index],
+            'name' => $_FILES['file']['name'][$index],
+            'type' => $_FILES['file']['type'][$index],
             'tmp_name' => $_FILES['file']['tmp_name'][$index],
-            'error'    => $_FILES['file']['error'][$index],
-            'size'     => $_FILES['file']['size'][$index]
+            'error' => $_FILES['file']['error'][$index],
+            'size' => $_FILES['file']['size'][$index]
         ];
 
-        // Validate and get a safe file reference name
-        if ($file_reference_name = checkFileUpload($single_file, $allowedExtensions)) {
-
-            $file_tmp_path   = $single_file['tmp_name'];
-            $file_name       = escapeSql($originalName);
-            $extParts        = explode('.', $file_name);
-            $file_extension  = strtolower(end($extParts));
-            $file_mime_type  = escapeSql($single_file['type']);
-            $file_size       = intval($single_file['size']);
-
-            // Define destination path and move the uploaded file
-            $upload_file_dir = $client_dir . "/";
-            $dest_path       = $upload_file_dir . $file_reference_name;
-
-            if (!move_uploaded_file($file_tmp_path, $dest_path)) {
-                flashAlert('Error moving file to upload directory. Please ensure the directory is writable.', 'error');
-                continue; // Skip processing this file
-            }
-
-            // Use the file reference (without extension) as the file hash
-            $file_hash = strstr($file_reference_name, '.', true) ?: $file_reference_name;
-
-            // Insert file metadata into the database
-            $query = "INSERT INTO files SET
-                        file_reference_name = '$file_reference_name',
-                        file_name = '$file_name',
-                        file_description = '$description',
-                        file_ext = '$file_extension',
-                        file_mime_type = '$file_mime_type',
-                        file_size = $file_size,
-                        file_created_by = $session_user_id,
-                        file_folder_id = $folder_id,
-                        file_client_id = $client_id";
-            mysqli_query($mysqli, $query);
-            $file_id = mysqli_insert_id($mysqli);
-
-            if ($contact_id) {
-                mysqli_query($mysqli,"INSERT INTO contact_files SET contact_id = $contact_id, file_id = $file_id");
-            }
-
-            if ($asset_id) {
-                mysqli_query($mysqli,"INSERT INTO asset_files SET asset_id = $asset_id, file_id = $file_id");
-            }
-
-            logAudit("File", "Upload", "$session_name uploaded file $file_name", $client_id, $file_id);
-
-            flashAlert("Uploaded file <strong>$file_name</strong>");
+        $file_reference_name = checkFileUpload($single_file, $allowedExtensions);
+        if (!$file_reference_name) {
+            $skipped[] = $original_name;
+            continue;
         }
+
+        $dest_path = "$client_dir/$file_reference_name";
+        if (!move_uploaded_file($single_file['tmp_name'], $dest_path)) {
+            $skipped[] = $original_name;
+            continue;
+        }
+
+        $file_name = escapeSql(basename($original_name));
+        $file_extension = escapeSql(strtolower(pathinfo($original_name, PATHINFO_EXTENSION)));
+        // What the file is, read from the file - not what the browser said it was
+        $detected_mime = function_exists('finfo_open') ? (string) finfo_file(finfo_open(FILEINFO_MIME_TYPE), $dest_path) : '';
+        $file_mime_type = escapeSql($detected_mime !== '' && $detected_mime !== 'application/octet-stream' ? $detected_mime : $single_file['type']);
+        $file_size = intval($single_file['size']);
+
+        $file_folder_id = isset($upload_paths[$index]) ? folderForUploadPath($client_id, $folder_id, $upload_paths[$index], $upload_folders, $folders_made, $folders_made_ids) : $folder_id;
+
+        mysqli_query($mysqli, "INSERT INTO files SET
+            file_reference_name = '$file_reference_name',
+            file_name = '$file_name',
+            file_description = '$description',
+            file_ext = '$file_extension',
+            file_mime_type = '$file_mime_type',
+            file_size = $file_size,
+            file_created_by = $session_user_id,
+            file_folder_id = $file_folder_id,
+            file_client_id = $client_id");
+        $file_id = mysqli_insert_id($mysqli);
+
+        if ($contact_id) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO contact_files SET contact_id = $contact_id, file_id = $file_id");
+        }
+        if ($asset_id) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO asset_files SET asset_id = $asset_id, file_id = $file_id");
+        }
+        if ($software_id) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO software_files SET software_id = $software_id, file_id = $file_id");
+        }
+        if ($location_id) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO location_files SET location_id = $location_id, file_id = $file_id");
+        }
+        if ($vendor_id) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO vendor_files SET vendor_id = $vendor_id, file_id = $file_id");
+        }
+
+        logAudit("File", "Upload", "$session_name uploaded file $file_name", $client_id, $file_id);
+
+        $uploaded[] = basename($original_name);
+        if ($markdown_on && in_array(strtolower(pathinfo($original_name, PATHINFO_EXTENSION)), array_merge(markdownUploadExtensions(), markdownPictureExtensions()), true)) {
+            $markdown_ids[] = $file_id;
+        }
+    }
+
+    // A folder goes up in parts from the upload window, which adds up what each part says - its
+    // Markdown waits for the last part, as a picture may come after the .md that uses it
+    if (!empty($_POST['upload_json'])) {
+        $batch = preg_replace('/[^A-Za-z0-9]/', '', (string) ($_POST['upload_batch'] ?? ''));
+        if ($markdown_on && strlen($batch) >= 16 && ($markdown_ids || $folders_made_ids)) {
+            $batches = array_slice((array) ($_SESSION['upload_batches'] ?? []), -4, null, true);
+            $batches[$batch] = $batches[$batch] ?? ['client_id' => $client_id, 'file_ids' => [], 'folder_ids' => []];
+            if (intval($batches[$batch]['client_id']) === $client_id) {
+                $batches[$batch]['file_ids'] = array_slice(array_merge($batches[$batch]['file_ids'], $markdown_ids), 0, 5000);
+                $batches[$batch]['folder_ids'] = array_slice(array_merge($batches[$batch]['folder_ids'], $folders_made_ids), 0, 5000);
+            }
+            $_SESSION['upload_batches'] = $batches;
+        }
+        header('Content-Type: application/json');
+        echo json_encode(['uploaded' => count($uploaded), 'skipped' => array_values(array_map('strval', $skipped)), 'folders' => $folders_made]);
+        exit;
+    }
+
+    $markdown = markdownUploadConvert($client_id, $markdown_ids, $folders_made_ids);
+    $files_left = count($uploaded) - count($markdown['documents']) - $markdown['pictures'];
+    [$markdown_said, $markdown_notes, $markdown_tone] = markdownUploadSays($markdown);
+
+    if ($uploaded && $markdown['documents']) {
+        $said = ucfirst(trim(($files_left ? "uploaded <strong>$files_left</strong> file" . ($files_left === 1 ? '' : 's') . ' and ' : '') . $markdown_said));
+        $notes = array_filter([$skipped ? 'skipped <strong>' . count($skipped) . '</strong> (not an allowed type, empty or too big): ' . implode(', ', $skipped) : '', $markdown_notes]);
+        flashAlert($said . ($notes ? ' - ' . implode('. ', $notes) : ''), $skipped ? 'warning' : $markdown_tone);
+        // One document and nothing else - straight to it
+        if (count($markdown['documents']) === 1 && !$files_left && !$notes) {
+            redirect("document.php?client_id=$client_id&document_id={$markdown['documents'][0][0]}");
+        }
+    } elseif ($uploaded && !$skipped) {
+        flashAlert((count($uploaded) === 1 ? "Uploaded <strong>{$uploaded[0]}</strong>" : "Uploaded <strong>" . count($uploaded) . "</strong> files") . ($markdown_notes ? " - $markdown_notes" : ''), $markdown_notes ? 'warning' : 'success');
+    } elseif ($uploaded) {
+        flashAlert("Uploaded <strong>" . count($uploaded) . "</strong>, skipped <strong>" . count($skipped) . "</strong> (not an allowed type, empty or too big): " . implode(', ', $skipped) . ($markdown_notes ? ". $markdown_notes" : ''), 'warning');
+    } else {
+        flashAlert($skipped ? "Nothing uploaded - not an allowed type, empty or too big: " . implode(', ', $skipped) : 'Choose a file to upload', 'error');
     }
 
     redirect();
 
 }
 
+/*
+ * A folder uploaded in parts from the upload window (upload_json above) - when the last part is
+ * in, it says how it went, here, so the message is on the page it reloads.
+ */
+if (isset($_POST['upload_folder_done'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_support', 2);
+
+    $uploaded = intval($_POST['uploaded'] ?? 0);
+    $folders = intval($_POST['folders'] ?? 0);
+    $skipped = array_slice(array_map(function ($name) { return escapeHtml(mb_substr((string) $name, 0, 200)); }, (array) ($_POST['skipped'] ?? [])), 0, 50);
+
+    // Its .md files made documents, now every picture is in
+    $batch = preg_replace('/[^A-Za-z0-9]/', '', (string) ($_POST['upload_batch'] ?? ''));
+    $batches = (array) ($_SESSION['upload_batches'] ?? []);
+    $markdown = ['documents' => [], 'missing' => [], 'kept' => [], 'pictures' => 0, 'folders_removed' => 0];
+    $client_id = 0;
+    if ($batch !== '' && isset($batches[$batch])) {
+        $upload = $batches[$batch];
+        unset($batches[$batch]);
+        $_SESSION['upload_batches'] = $batches;
+        $client_id = intval($upload['client_id']);
+        enforceClientAccess();
+        if (empty($_POST['markdown_keep'])) {
+            $markdown = markdownUploadConvert($client_id, (array) $upload['file_ids'], (array) $upload['folder_ids']);
+        }
+    }
+
+    $uploaded -= count($markdown['documents']) + $markdown['pictures'];
+    $folders -= $markdown['folders_removed'];
+    [$markdown_said, $markdown_notes, $markdown_tone] = markdownUploadSays($markdown);
+    $what = implode(' and ', array_filter([$uploaded > 0 ? "uploaded <strong>$uploaded</strong> file" . ($uploaded === 1 ? '' : 's') : '', $markdown_said]));
+    if ($what !== '' && $folders > 0) {
+        $what .= $markdown_said !== '' ? ", in <strong>$folders</strong> new folder" . ($folders === 1 ? '' : 's') : " and made <strong>$folders</strong> folder" . ($folders === 1 ? '' : 's');
+    }
+    $what = ucfirst($what);
+    $notes = array_filter([$skipped ? 'skipped <strong>' . count($skipped) . '</strong> (not an allowed type, empty or too big): ' . implode(', ', $skipped) : '', $markdown_notes]);
+
+    if ($what !== '') {
+        flashAlert($what . ($notes ? ' - ' . implode('. ', $notes) : ''), $skipped ? 'warning' : $markdown_tone);
+    } else {
+        flashAlert('Nothing uploaded - not an allowed type, empty or too big' . ($skipped ? ': ' . implode(', ', $skipped) : ''), 'error');
+    }
+
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => true, 'go' => count($markdown['documents']) === 1 && $uploaded <= 0 && !$notes ? "document.php?client_id=$client_id&document_id={$markdown['documents'][0][0]}" : '']);
+    exit;
+
+}
+
+/*
+ * A folder and everything under it as one zip (the folder's menu on the files list), or the files
+ * and documents ticked (Bulk Action) - functions/files.php filesZipSend(). Documents go in as
+ * .html pages; archived ones are left out.
+ */
+if (isset($_GET['download_folder_zip']) || isset($_POST['bulk_download_files'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_support', 1);
+
+    $client_id = intval($_GET['client_id'] ?? $_POST['client_id'] ?? 0);
+    enforceClientAccess();
+
+    if (isset($_GET['download_folder_zip'])) {
+        $folder_id = folderOwnedId($_GET['download_folder_zip'], $client_id);
+        $zip_items = filesZipFolderItems($client_id, $folder_id);
+        $zip_name = $folder_id ? folderDisplayName($folder_id) : getFieldById('clients', $client_id, 'client_name') . ' files';
+        $what = $folder_id ? 'folder ' . escapeSql(folderDisplayName($folder_id)) : 'all files';
+    } else {
+        $zip_items = [];
+        foreach (['file', 'document'] as $kind) {
+            foreach ((array) ($_POST[$kind . '_ids'] ?? []) as $id) {
+                $zip_items[] = ['kind' => $kind, 'id' => intval($id), 'path' => ''];
+            }
+        }
+        $zip_name = getFieldById('clients', $client_id, 'client_name') . ' files';
+        $what = count($zip_items) . ' ticked';
+    }
+
+    $sent = filesZipSend($client_id, $zip_items, $zip_name);
+    if ($sent === false) {
+        flashAlert(class_exists('ZipArchive') ? ($zip_items ? 'Too big for one zip - over 2 GB. Download it a folder at a time.' : 'Nothing to download - there are no files or documents here.')
+            : 'Zips can\'t be made on this server - PHP\'s zip extension isn\'t installed.', 'error');
+        redirect();
+    }
+
+    logAudit("File", "Download", "$session_name downloaded $what as a zip - $sent files and documents", $client_id);
+    exit;
+
+}
+
+/*
+ * Make it a document (agent/modals/file/file_make_document.php) - an uploaded .md file becomes a
+ * Markdown document in its folder, with the pictures it uses that are in the client's Files
+ * (functions/markdown_upload.php). The file goes; the document opens.
+ */
+if (isset($_POST['make_file_document'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_support', 2);
+
+    $file_id = intval($_POST['file_id'] ?? 0);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_name, file_client_id FROM files WHERE file_id = $file_id"));
+    if (!$row) {
+        flashAlert('That file no longer exists', 'error');
+        redirect();
+    }
+    $client_id = intval($row['file_client_id']);
+    enforceClientAccess();
+
+    $made = markdownFileMakeDocument($file_id);
+    if (!$made['document_id']) {
+        flashAlert('<strong>' . escapeHtml($row['file_name']) . '</strong> couldn\'t be made a document - ' . escapeHtml($made['why']), 'error');
+        redirect();
+    }
+
+    [$said, $notes, $tone] = markdownUploadSays(['documents' => [[$made['document_id'], $made['name']]], 'missing' => $made['missing'] ? [$made['name'] => $made['missing']] : [], 'kept' => [], 'pictures' => 0, 'folders_removed' => 0]);
+    flashAlert(ucfirst($said) . ($notes ? " - $notes" : ''), $tone);
+    redirect("document.php?client_id=$client_id&document_id={$made['document_id']}");
+
+}
 
 if (isset($_POST['rename_file'])) {
 
@@ -110,53 +300,29 @@ if (isset($_POST['rename_file'])) {
     enforceUserPermission('module_support', 2);
 
     $file_id = intval($_POST['file_id']);
-    $file_name = escapeSql($_POST['file_name']);
-    $file_description = escapeSql($_POST['file_description']);
+    $file_name = escapeSql(trim($_POST['file_name'] ?? ''));
+    $file_description = escapeSql($_POST['file_description'] ?? '');
 
-    // Get File Details Client ID for Logging
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_name, file_client_id FROM files WHERE file_id = $file_id"));
+    if (!$row) {
+        flashAlert('That file no longer exists', 'error');
+        redirect();
+    }
     $old_file_name = escapeSql($row['file_name']);
     $client_id = intval($row['file_client_id']);
 
     enforceClientAccess();
 
-    // file edit query
-    mysqli_query($mysqli,"UPDATE files SET file_name = '$file_name' ,file_description = '$file_description' WHERE file_id = $file_id");
+    if ($file_name === '') {
+        flashAlert('A file needs a name', 'error');
+        redirect();
+    }
+
+    mysqli_query($mysqli, "UPDATE files SET file_name = '$file_name', file_description = '$file_description' WHERE file_id = $file_id");
 
     logAudit("File", "Rename", "$session_name renamed file $old_file_name to $file_name", $client_id, $file_id);
 
-    flashAlert("Renamed file <strong>$old_file_name</strong> to <strong>$file_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_POST['move_file'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_support', 2);
-
-    $file_id = intval($_POST['file_id']);
-    $folder_id = intval($_POST['folder_id']);
-
-    // Get File Name and  Client ID for Logging
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
-    $file_name = escapeSql($row['file_name']);
-    $client_id = intval($row['file_client_id']);
-
-    enforceClientAccess();
-
-    // Get Folder Name for Logging
-    $folder_name = escapeSql(getFieldById('folders', $folder_id, 'folder_name'));
-
-    mysqli_query($mysqli,"UPDATE files SET file_folder_id = $folder_id WHERE file_id = $file_id");
-
-    logAudit("File", "Move", "$session_name moved file $file_name to $folder_name", $client_id, $file_id);
-
-    flashAlert("File <strong>$file_name</strong> moved to <strong>$folder_name</strong>");
+    flashAlert("File <strong>" . trim($_POST['file_name']) . "</strong> saved");
 
     redirect();
 
@@ -170,19 +336,22 @@ if (isset($_GET['archive_file'])) {
 
     $file_id = intval($_GET['archive_file']);
 
-    // Get Contact Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
-    $file_name = escapeSql($row['file_name']);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_name, file_client_id FROM files WHERE file_id = $file_id"));
+    if (!$row) {
+        flashAlert('That file no longer exists', 'error');
+        redirect();
+    }
     $client_id = intval($row['file_client_id']);
 
     enforceClientAccess();
 
-    mysqli_query($mysqli,"UPDATE files SET file_archived_at = NOW() WHERE file_id = $file_id");
+    $undo = undoArchiveBefore('file', $file_id); // for Undo on the message
+    mysqli_query($mysqli, "UPDATE files SET file_archived_at = NOW() WHERE file_id = $file_id");
 
-    logAudit("File", "Archive", "$session_name archived file $file_name", $client_id, $file_id);
+    logAudit("File", "Archive", "$session_name archived file " . escapeSql($row['file_name']), $client_id, $file_id);
 
-    flashAlert("File <strong>$file_name</strong> archived", 'error');
+    flashAlert("File <strong>{$row['file_name']}</strong> archived", 'error');
+    undoOfferArchive($undo);
 
     redirect();
 
@@ -196,60 +365,48 @@ if (isset($_GET['restore_file'])) {
 
     $file_id = intval($_GET['restore_file']);
 
-    // Get Document Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
-    $file_name = escapeSql($row['file_name']);
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_name, file_client_id FROM files WHERE file_id = $file_id"));
+    if (!$row) {
+        flashAlert('That file no longer exists', 'error');
+        redirect();
+    }
     $client_id = intval($row['file_client_id']);
 
     enforceClientAccess();
 
-    mysqli_query($mysqli,"UPDATE files SET file_archived_at = NULL WHERE file_id = $file_id");
+    mysqli_query($mysqli, "UPDATE files SET file_archived_at = NULL WHERE file_id = $file_id");
 
-    logAudit("File", "Restore", "$session_name restored file $file_name", $client_id, $file_id);
+    logAudit("File", "Restore", "$session_name restored file " . escapeSql($row['file_name']), $client_id, $file_id);
 
-    flashAlert("File <strong>$file_name</strong> Restored");
+    flashAlert("File <strong>{$row['file_name']}</strong> restored");
 
     redirect();
 
 }
 
-if (isset($_POST['delete_file'])) {
+if (isset($_GET['delete_file'])) {
 
     validateCSRFToken();
 
     enforceUserPermission('module_support', 3);
 
-    $file_id = intval($_POST['file_id']);
+    $file_name = fileDeleteForGood(intval($_GET['delete_file']));
 
-    $sql_file = mysqli_query($mysqli,"SELECT * FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql_file);
-    $client_id = intval($row['file_client_id']);
-    $file_name = escapeSql($row['file_name']);
-    $file_reference_name = escapeSql($row['file_reference_name']);
-    $file_has_thumbnail = intval($row['file_has_thumbnail']);
-    $file_has_preview = intval($row['file_has_preview']);
-
-    enforceClientAccess();
-
-    unlink("../uploads/clients/$client_id/$file_reference_name");
-
-    if ($file_has_thumbnail == 1) {
-        unlink("../uploads/clients/$client_id/thumbnail_$file_reference_name");
+    if ($file_name === null) {
+        flashAlert('That file no longer exists', 'error');
+    } else {
+        flashAlert("File <strong>$file_name</strong> deleted", 'error');
     }
-    if ($file_has_preview == 1) {
-        unlink("../uploads/clients/$client_id/preview_$file_reference_name");
-    }
-
-    mysqli_query($mysqli,"DELETE FROM files WHERE file_id = $file_id");
-
-    logAudit("File", "Delete", "$session_name deleted file $file_name", $client_id);
-
-    flashAlert("File <strong>$file_name</strong> deleted", 'alert');
 
     redirect();
 
 }
+
+/*
+ * The bulk actions take files and documents together - the files list ticks
+ * both - and each item is checked against the agent's client access on its
+ * own, since nothing ties the ticked ids to one client.
+ */
 
 if (isset($_POST['bulk_archive_files'])) {
 
@@ -257,139 +414,37 @@ if (isset($_POST['bulk_archive_files'])) {
 
     enforceUserPermission('module_support', 2);
 
-    // Archive file loop
-    if (isset($_POST['file_ids'])) {
+    $file_count = 0;
+    $document_count = 0;
 
-        // Get selected file Count
-        $file_count = count($_POST['file_ids']);
-
-        foreach($_POST['file_ids'] as $file_id) {
-
-            $file_id = intval($file_id);
-
-            $sql_file = mysqli_query($mysqli,"SELECT file_client_id, file_name FROM files WHERE file_id = $file_id");
-            $row = mysqli_fetch_assoc($sql_file);
-            $client_id = intval($row['file_client_id']);
-            $file_name = escapeSql($row['file_name']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE files SET file_archived_at = NOW() WHERE file_id = $file_id");
-
-            logAudit("File", "Archive", "$session_name archived file $file_name", $client_id, $file_id);
+    $undo = undoArchiveBefore('file', $_POST['file_ids'] ?? []); // for Undo on the message
+    $undo_documents = undoArchiveBefore('document', $_POST['document_ids'] ?? []);
+    foreach (array_map('intval', (array) ($_POST['file_ids'] ?? [])) as $file_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_client_id, file_name FROM files WHERE file_id = $file_id AND file_archived_at IS NULL"));
+        if (!$row) {
+            continue;
         }
-
+        $client_id = intval($row['file_client_id']);
+        enforceClientAccess();
+        mysqli_query($mysqli, "UPDATE files SET file_archived_at = NOW() WHERE file_id = $file_id");
+        logAudit("File", "Archive", "$session_name archived file " . escapeSql($row['file_name']), $client_id, $file_id);
+        $file_count++;
     }
 
-    // Archive documents loop
-    if (isset($_POST['document_ids'])) {
-
-        // Get selected document count
-        $document_count = count($_POST['document_ids']);
-
-        // Delete document loop
-        foreach($_POST['document_ids'] as $document_id) {
-            $document_id = intval($document_id);
-            // Get document name for logging
-            $sql = mysqli_query($mysqli,"SELECT document_name, document_client_id FROM documents WHERE document_id = $document_id");
-            $row = mysqli_fetch_assoc($sql);
-            $document_name = escapeSql($row['document_name']);
-            $client_id = intval($row['document_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE documents SET document_archived_at = NOW(), document_updated_at = document_updated_at WHERE document_id = $document_id");
-
-            logAudit("Document", "Archive", "$session_name archived document $document_name", $client_id, $document_id);
-
+    foreach (array_map('intval', (array) ($_POST['document_ids'] ?? [])) as $document_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT document_name, document_client_id FROM documents WHERE document_id = $document_id AND document_archived_at IS NULL"));
+        if (!$row) {
+            continue;
         }
-
+        $client_id = intval($row['document_client_id']);
+        enforceClientAccess();
+        mysqli_query($mysqli, "UPDATE documents SET document_archived_at = NOW(), document_updated_at = document_updated_at WHERE document_id = $document_id");
+        logAudit("Document", "Archive", "$session_name archived document " . escapeSql($row['document_name']), $client_id, $document_id);
+        $document_count++;
     }
 
-    logAudit("File", "Bulk Archive", "$session_name archived $document_count document(s) and $file_count file(s)", $client_id);
-
-    flashAlert("Archived <strong>$document_count</strong> Documents and <strong>$file_count</strong> files", 'error');
-
-    redirect();
-
-}
-
-if (isset($_POST['bulk_delete_files'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_support', 3);
-
-    // Delete file loop
-    if (isset($_POST['file_ids'])) {
-
-        // Get selected file Count
-        $file_count = count($_POST['file_ids']);
-
-        foreach($_POST['file_ids'] as $file_id) {
-
-            $file_id = intval($file_id);
-
-            $sql_file = mysqli_query($mysqli,"SELECT * FROM files WHERE file_id = $file_id");
-            $row = mysqli_fetch_assoc($sql_file);
-            $client_id = intval($row['file_client_id']);
-            $file_name = escapeSql($row['file_name']);
-            $file_reference_name = escapeSql($row['file_reference_name']);
-            $file_has_thumbnail = intval($row['file_has_thumbnail']);
-            $file_has_preview = intval($row['file_has_preview']);
-
-            enforceClientAccess();
-
-            unlink("../uploads/clients/$client_id/$file_reference_name");
-
-            if ($file_has_thumbnail == 1) {
-                unlink("../uploads/clients/$client_id/thumbnail_$file_reference_name");
-            }
-            if ($file_has_preview == 1) {
-                unlink("../uploads/clients/$client_id/preview_$file_reference_name");
-            }
-
-            mysqli_query($mysqli,"DELETE FROM files WHERE file_id = $file_id");
-
-            logAudit("File", "Delete", "$session_name deleted file $file_name", $client_id);
-        }
-
-    }
-
-    // Delete documents loop
-    if (isset($_POST['document_ids'])) {
-
-        // Get selected document count
-        $document_count = count($_POST['document_ids']);
-
-        // Delete document loop
-        foreach($_POST['document_ids'] as $document_id) {
-            $document_id = intval($document_id);
-            // Get Document Name and Client ID for logging
-            $sql = mysqli_query($mysqli,"SELECT document_name, document_client_id FROM documents WHERE document_id = $document_id");
-            $row = mysqli_fetch_assoc($sql);
-            $client_id = intval($row['document_client_id']);
-            $document_name = escapeSql($row['document_name']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"DELETE FROM documents WHERE document_id = $document_id");
-
-            // Delete all versions associated with the master document
-            mysqli_query($mysqli,"DELETE FROM document_versions WHERE document_version_document_id = $document_id");
-
-            // Delete uploads/document/$document_id if exists
-            removeDirectory($_SERVER['DOCUMENT_ROOT'] . "/uploads/documents/" . $document_id);
-
-            logAudit("Document", "Delete", "$session_name deleted document $document_name and all versions", $client_id);
-
-        }
-
-    }
-
-    logAudit("File", "Bulk Delete", "$session_name deleted $document_count document(s) and $file_count file(s)", $client_id);
-
-    flashAlert("Deleted <strong>$document_count</strong> Documents and <strong>$file_count</strong> files", 'error');
+    flashAlert("Archived " . filesCountPhrase($document_count, $file_count), 'error');
+    undoOfferArchive($undo, $undo_documents);
 
     redirect();
 
@@ -401,237 +456,122 @@ if (isset($_POST['bulk_restore_files'])) {
 
     enforceUserPermission('module_support', 2);
 
-    // Restore file loop
-    if (isset($_POST['file_ids'])) {
+    $file_count = 0;
+    $document_count = 0;
 
-        // Get selected file Count
-        $file_count = count($_POST['file_ids']);
-
-        foreach($_POST['file_ids'] as $file_id) {
-
-            $file_id = intval($file_id);
-
-            $sql_file = mysqli_query($mysqli,"SELECT file_client_id, file_name FROM files WHERE file_id = $file_id");
-            $row = mysqli_fetch_assoc($sql_file);
-            $client_id = intval($row['file_client_id']);
-            $file_name = escapeSql($row['file_name']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE files SET file_archived_at = NULL WHERE file_id = $file_id");
-
-            logAudit("File", "Restore", "$session_name restored file $file_name", $client_id, $file_id);
+    foreach (array_map('intval', (array) ($_POST['file_ids'] ?? [])) as $file_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_client_id, file_name FROM files WHERE file_id = $file_id AND file_archived_at IS NOT NULL"));
+        if (!$row) {
+            continue;
         }
-
+        $client_id = intval($row['file_client_id']);
+        enforceClientAccess();
+        mysqli_query($mysqli, "UPDATE files SET file_archived_at = NULL WHERE file_id = $file_id");
+        logAudit("File", "Restore", "$session_name restored file " . escapeSql($row['file_name']), $client_id, $file_id);
+        $file_count++;
     }
 
-    // Restore documents loop
-    if (isset($_POST['document_ids'])) {
-
-        // Get selected document count
-        $document_count = count($_POST['document_ids']);
-
-        // Restore document loop
-        foreach($_POST['document_ids'] as $document_id) {
-            $document_id = intval($document_id);
-            // Get document name for logging
-            $sql = mysqli_query($mysqli,"SELECT document_name, document_client_id FROM documents WHERE document_id = $document_id");
-            $row = mysqli_fetch_assoc($sql);
-            $document_name = escapeSql($row['document_name']);
-            $client_id = intval($row['document_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE documents SET document_archived_at = NULL, document_updated_at = document_updated_at WHERE document_id = $document_id");
-
-            logAudit("Document", "Restore", "$session_name restored document $document_name", $client_id, $document_id);
-
+    foreach (array_map('intval', (array) ($_POST['document_ids'] ?? [])) as $document_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT document_name, document_client_id FROM documents WHERE document_id = $document_id AND document_archived_at IS NOT NULL"));
+        if (!$row) {
+            continue;
         }
-
+        $client_id = intval($row['document_client_id']);
+        enforceClientAccess();
+        mysqli_query($mysqli, "UPDATE documents SET document_archived_at = NULL, document_updated_at = document_updated_at WHERE document_id = $document_id");
+        logAudit("Document", "Restore", "$session_name restored document " . escapeSql($row['document_name']), $client_id, $document_id);
+        $document_count++;
     }
 
-    logAudit("File", "Bulk Restore", "$session_name restored $document_count document(s) and $file_count file(s)", $client_id);
-
-    flashAlert("Restored <strong>$document_count</strong> Documents and <strong>$file_count</strong> files");
+    flashAlert("Restored " . filesCountPhrase($document_count, $file_count));
 
     redirect();
 
 }
 
-// Unified bulk move for Files + Documents
+if (isset($_POST['bulk_delete_files'])) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_support', 3);
+
+    $file_count = 0;
+    $document_count = 0;
+
+    foreach (array_map('intval', (array) ($_POST['file_ids'] ?? [])) as $file_id) {
+        if (fileDeleteForGood($file_id) !== null) {
+            $file_count++;
+        }
+    }
+
+    foreach (array_map('intval', (array) ($_POST['document_ids'] ?? [])) as $document_id) {
+        if (documentDeleteForGood($document_id) !== null) {
+            $document_count++;
+        }
+    }
+
+    flashAlert("Deleted " . filesCountPhrase($document_count, $file_count), 'error');
+
+    redirect();
+
+}
+
 if (isset($_POST['bulk_move_files'])) {
 
     validateCSRFToken();
 
     enforceUserPermission('module_support', 2);
 
-    $folder_id = intval($_POST['bulk_folder_id']);
-
-    // Default values (for root or missing folder)
-    $folder_name    = "/";
-    $log_client_id  = 0;
-
-    // If moving into a real folder, get folder name + client for logging
-    if ($folder_id > 0) {
-        $sql = mysqli_query($mysqli,"SELECT folder_name, folder_client_id FROM folders WHERE folder_id = $folder_id");
-        if ($row = mysqli_fetch_assoc($sql)) {
-            $folder_name   = escapeSql($row['folder_name']);
-            $log_client_id = intval($row['folder_client_id']);
-        }
+    $target_folder = intval($_POST['bulk_folder_id'] ?? 0);
+    // A folder of a client this agent can reach - another's name isn't said back
+    $folder_client_id = $target_folder ? intval(getFieldById('folders', $target_folder, 'folder_client_id')) : 0;
+    if ($target_folder && (!$folder_client_id || !hasClientAccess($folder_client_id))) {
+        flashAlert('That folder no longer exists', 'error');
+        redirect();
     }
+    $folder_name = folderDisplayName($target_folder);
 
-    $file_count     = 0;
+    $file_count = 0;
     $document_count = 0;
 
-    // -------------------------
-    // Move FILES (if any)
-    // -------------------------
-    if (!empty($_POST['file_ids']) && is_array($_POST['file_ids'])) {
+    // For Undo on the message - each back to the folder it came from
+    $undo = undoSnapshot('files', 'file_id', $_POST['file_ids'] ?? [], ['file_folder_id'], 'file_client_id');
+    $undo_documents = undoSnapshot('documents', 'document_id', $_POST['document_ids'] ?? [], ['document_folder_id'], 'document_client_id');
 
-        $file_ids = array_map('intval', $_POST['file_ids']);
-        $file_count = count($file_ids);
-
-        foreach ($file_ids as $file_id) {
-
-            // Get file name for logging
-            $file_name = escapeSql(getFieldById('files', $file_id, 'file_name'));
-            $client_id = intval(getFieldById('files', $file_id, 'file_client_id'));
-
-            enforceClientAccess();
-
-            // Move file
-            mysqli_query($mysqli,"UPDATE files SET file_folder_id = $folder_id WHERE file_id = $file_id");
-
-            // Per-file log
-            logAudit(
-                "File",
-                "Move",
-                "$session_name moved file $file_name to folder $folder_name",
-                $log_client_id,
-                $file_id
-            );
+    // Each item only moves into a folder of its own client - one of another
+    // client's folders would take it out of sight of both. One already there is left alone.
+    foreach (array_map('intval', (array) ($_POST['file_ids'] ?? [])) as $file_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT file_client_id, file_name, file_folder_id FROM files WHERE file_id = $file_id"));
+        if (!$row) {
+            continue;
         }
-
-        // Bulk summary log for files
-        logAudit(
-            "File",
-            "Bulk Move",
-            "$session_name moved $file_count file(s) to folder $folder_name",
-            $log_client_id
-        );
-    }
-
-    // -------------------------
-    // Move DOCUMENTS (if any)
-    // -------------------------
-    if (!empty($_POST['document_ids']) && is_array($_POST['document_ids'])) {
-
-        $document_ids = array_map('intval', $_POST['document_ids']);
-        $document_count = count($document_ids);
-
-        foreach ($document_ids as $document_id) {
-
-            // Get document name for logging
-            $document_name = escapeSql(getFieldById('documents', $document_id, 'document_name'));
-            $client_id = intval(getFieldById('documents', $document_id, 'document_client_id'));
-
-            enforceClientAccess();
-
-            // Move document
-            mysqli_query($mysqli,"UPDATE documents SET document_folder_id = $folder_id, document_updated_at = document_updated_at WHERE document_id = $document_id");
-
-            // Per-document log
-            logAudit(
-                "Document",
-                "Move",
-                "$session_name moved document $document_name to folder $folder_name",
-                $log_client_id,
-                $document_id
-            );
+        $client_id = intval($row['file_client_id']);
+        enforceClientAccess();
+        if (($target_folder && folderOwnedId($target_folder, $client_id) !== $target_folder) || intval($row['file_folder_id']) === $target_folder) {
+            continue;
         }
-
-        // Bulk summary log for documents
-        logAudit(
-            "Document",
-            "Bulk Move",
-            "$session_name moved $document_count document(s) to folder $folder_name",
-            $log_client_id
-        );
+        mysqli_query($mysqli, "UPDATE files SET file_folder_id = $target_folder WHERE file_id = $file_id");
+        logAudit("File", "Move", "$session_name moved file " . escapeSql($row['file_name']) . " to " . escapeSql($folder_name), $client_id, $file_id);
+        $file_count++;
     }
 
-    // -------------------------
-    // Flash message
-    // -------------------------
-    if ($file_count && $document_count) {
-        flashAlert("Moved <strong>$file_count</strong> file(s) and <strong>$document_count</strong> document(s) to the folder <strong>$folder_name</strong>");
-    } elseif ($file_count) {
-        flashAlert("Moved <strong>$file_count</strong> file(s) to the folder <strong>$folder_name</strong>");
-    } elseif ($document_count) {
-        flashAlert("Moved <strong>$document_count</strong> document(s) to the folder <strong>$folder_name</strong>");
-    } else {
-        flashAlert("No items were moved.");
+    foreach (array_map('intval', (array) ($_POST['document_ids'] ?? [])) as $document_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT document_client_id, document_name, document_folder_id FROM documents WHERE document_id = $document_id"));
+        if (!$row) {
+            continue;
+        }
+        $client_id = intval($row['document_client_id']);
+        enforceClientAccess();
+        if (($target_folder && folderOwnedId($target_folder, $client_id) !== $target_folder) || intval($row['document_folder_id']) === $target_folder) {
+            continue;
+        }
+        mysqli_query($mysqli, "UPDATE documents SET document_folder_id = $target_folder, document_updated_at = document_updated_at WHERE document_id = $document_id");
+        logAudit("Document", "Move", "$session_name moved document " . escapeSql($row['document_name']) . " to " . escapeSql($folder_name), $client_id, $document_id);
+        $document_count++;
     }
 
-    redirect();
-}
-
-
-if (isset($_POST['link_asset_to_file'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_support', 2);
-
-    $file_id = intval($_POST['file_id']);
-    $asset_id = intval($_POST['asset_id']);
-
-    // Get File Name and  Client ID for Logging
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
-    $file_name = escapeSql($row['file_name']);
-    $client_id = intval($row['file_client_id']);
-
-    enforceClientAccess();
-
-    // Get Asset Name for Logging
-    $asset_name = escapeSql(getFieldById('assets', $asset_id, 'asset_name'));
-
-    // Contact add query
-    mysqli_query($mysqli,"INSERT INTO asset_files SET asset_id = $asset_id, file_id = $file_id");
-
-    logAudit("File", "Link", "$session_name linked asset $asset_name to file $file_name", $client_id, $file_id);
-
-    flashAlert("Asset <strong>$asset_name</strong> linked to File <strong>$file_name</strong>");
-
-    redirect();
-
-}
-
-if (isset($_GET['unlink_asset_from_file'])) {
-
-    validateCSRFToken();
-
-    enforceUserPermission('module_support', 2);
-
-    $asset_id = intval($_GET['asset_id']);
-    $file_id = intval($_GET['file_id']);
-
-    // Get File Name and  Client ID for Logging
-    $sql = mysqli_query($mysqli,"SELECT file_name, file_client_id FROM files WHERE file_id = $file_id");
-    $row = mysqli_fetch_assoc($sql);
-    $file_name = escapeSql($row['file_name']);
-    $client_id = intval($row['file_client_id']);
-
-    enforceClientAccess();
-
-    // Get Asset Name for Logging
-    $asset_name = escapeSql(getFieldById('assets', $asset_id, 'asset_name'));
-
-    mysqli_query($mysqli,"DELETE FROM asset_files WHERE asset_id = $asset_id AND file_id = $file_id");
-
-    logAudit("File", "Link", "$session_name unlinked asset $asset_name from file $file_name", $client_id, $file_id);
-
-    flashAlert("Asset <strong>$asset_name</strong> unlinked from File <strong>$file_name</strong>");
+    flashAlert("Moved " . filesCountPhrase($document_count, $file_count) . " to <strong>$folder_name</strong>");
+    undoOffer('<strong>{n}</strong> item{s} moved back', array_merge(undoChangedSteps($undo), undoChangedSteps($undo_documents)), 'module_support');
 
     redirect();
 

@@ -18,6 +18,11 @@ DEFINE("BACKUP_TYPE_FULL", "full");
 DEFINE("BACKUP_TYPE_DATABASE", "database");
 DEFINE("BACKUP_TYPE_MASTER_KEY", "master_key");
 
+// The deny-all guard written into upload directories that must never be served. Kept in one
+// place so the restore path and the storage-dir hardening agree on what "our guard" is.
+// php_flag only under mod_php - PHP-FPM hosts refuse it with a 500.
+DEFINE("BACKUP_UPLOADS_DENY_GUARD", "Require all denied\nOptions -ExecCGI -Indexes\n<IfModule mod_php.c>\n  php_flag engine off\n</IfModule>\n");
+
 /**
  * The backup types that can be produced without a logged-in user.
  * master_key needs the session master key, so cron can never make one.
@@ -187,6 +192,12 @@ function backupStorageDir(): string
  * "turn PHP off" rule used elsewhere in uploads/, because nothing in here should ever
  * be reachable over HTTP by any means. nginx installs get no protection from this file
  * at all, which is why the archives are encrypted and their names carry a random token.
+ *
+ * The guard is written unconditionally. A restore preserves this directory (it holds the
+ * other archives) while it clears and repopulates the rest of uploads/ from an archive that,
+ * at the setup restore, is supplied by an unauthenticated requester - so "write it only if
+ * absent" would let a backup keep whatever .htaccess it carried in. Re-assert means
+ * re-assert: ours is what ends up on disk.
  */
 function backupHardenStorageDir(string $dir): void
 {
@@ -194,10 +205,7 @@ function backupHardenStorageDir(string $dir): void
         return;
     }
 
-    $htaccess = $dir . "/.htaccess";
-    if (!file_exists($htaccess)) {
-        @file_put_contents($htaccess, "Require all denied\nOptions -ExecCGI -Indexes\nphp_flag engine off\n");
-    }
+    @file_put_contents($dir . "/.htaccess", BACKUP_UPLOADS_DENY_GUARD);
 
     $index = $dir . "/index.php";
     if (!file_exists($index)) {
@@ -219,7 +227,18 @@ function backupAssertUploadsGuards(): void
     }
 
     $htaccess = $uploads . "/.htaccess";
-    $wanted = "Options -ExecCGI -Indexes\nphp_flag engine off\nRemoveHandler .php .phtml .phar .phps\nRemoveType .php .phtml .phar .phps\n<FilesMatch \"\\.(php|phtml|phar|phps|cgi|pl|sh)\$\">\n  Require all denied\n</FilesMatch>\n";
+    // The same as the uploads/.htaccess that ships - keep the two alike
+    $wanted = "Options -ExecCGI -Indexes\n"
+        . "# php_flag is mod_php's - under PHP-FPM Apache refuses it with a 500, and the rules below keep PHP out\n"
+        . "<IfModule mod_php.c>\n  php_flag engine off\n</IfModule>\n"
+        . "RemoveHandler .php .phtml .phar .phps\nRemoveType .php .phtml .phar .phps\n"
+        . "<FilesMatch \"\\.(php|phtml|phar|phps|cgi|pl|sh)\$\">\n  Require all denied\n</FilesMatch>\n"
+        . "# A file opened straight from here is never run as a page - no type guessing, and no scripts, so an\n"
+        . "# HTML, SVG or XML file someone uploaded stays inert. Pictures and PDFs show as before.\n"
+        . "<IfModule mod_headers.c>\n"
+        . "  Header always set X-Content-Type-Options \"nosniff\"\n"
+        . "  Header always set Content-Security-Policy \"script-src 'none'; object-src 'none'; base-uri 'none'\"\n"
+        . "</IfModule>\n";
 
     // Overwrite unconditionally - an archive is allowed to carry a .htaccess, it is not
     // allowed to decide what ours says.
@@ -228,6 +247,19 @@ function backupAssertUploadsGuards(): void
     $index = $uploads . "/index.php";
     if (!file_exists($index)) {
         @file_put_contents($index, "");
+    }
+
+    // The subdirectories that ship their own deny-all guard. A restore has just cleared and
+    // repopulated uploads/ from the archive, and the extraction step drops any .htaccess the
+    // archive carried, so these are rewritten from our own copy rather than trusted from the
+    // backup - the same reasoning as the root guard above. The root rule covers them by
+    // inheritance on Apache; keeping their own guard on disk means a restored tree matches a
+    // fresh install and survives a host that narrows AllowOverride to a subdirectory.
+    foreach (['backups', 'canned_responses', 'expenses', 'tmp'] as $sub) {
+        $sub_dir = $uploads . "/" . $sub;
+        if (is_dir($sub_dir)) {
+            @file_put_contents($sub_dir . "/.htaccess", BACKUP_UPLOADS_DENY_GUARD);
+        }
     }
 }
 
@@ -759,7 +791,12 @@ function backupCreate(mysqli $mysqli, string $type, string $created_by, string $
  */
 function backupCurrentDatabaseVersion(mysqli $mysqli): string
 {
-    $res = mysqli_query($mysqli, "SELECT config_current_database_version FROM settings WHERE company_id = 1");
+    // A database with no settings yet - restoring into a new install - has no version
+    try {
+        $res = mysqli_query($mysqli, "SELECT config_current_database_version FROM settings WHERE company_id = 1");
+    } catch (Throwable $e) {
+        return 'Unknown';
+    }
     if ($res && $row = mysqli_fetch_assoc($res)) {
         return $row['config_current_database_version'] ?? 'Unknown';
     }
@@ -812,20 +849,21 @@ function backupResolvePath(string $file_name)
 }
 
 /**
- * Delete backups past the retention settings, and reconcile both kinds of orphan.
+ * Delete backups past the retention setting - the newest "Keep at most" complete backups of each
+ * type are kept, however old - and reconcile both kinds of orphan.
  *
  * Safe to run more than once in a day - everything here is a delete. Never removes the
- * most recent complete backup whatever the settings say, so a badly set retention cannot
- * leave an install with nothing.
+ * most recent complete backup whatever the setting says, so a badly set retention cannot
+ * leave an install with nothing. Until 26.12 there was a "Keep backups for (days)" too, which
+ * spared the newest of each kind by age and so never removed one the count didn't.
  */
 function backupRunRetention(mysqli $mysqli): array
 {
     $result = ['deleted' => 0, 'orphan_files' => 0, 'orphan_rows' => 0, 'recovered' => 0];
 
-    $res = mysqli_query($mysqli, "SELECT config_backup_retention_days, config_backup_retention_count FROM settings WHERE company_id = 1");
+    $res = mysqli_query($mysqli, "SELECT config_backup_retention_count FROM settings WHERE company_id = 1");
     $settings = $res ? mysqli_fetch_assoc($res) : [];
 
-    $days = intval($settings['config_backup_retention_days'] ?? 30);
     $count = intval($settings['config_backup_retention_count'] ?? 5);
 
     // A run whose connection died before it could mark itself complete leaves a Running row
@@ -929,18 +967,6 @@ function backupRunRetention(mysqli $mysqli): array
 
     $keep_clause = empty($keep) ? "" : " AND backup_id NOT IN (" . implode(",", $keep) . ")";
 
-    // Age-based removal
-    if ($days > 0) {
-        $old = mysqli_query($mysqli, "SELECT backup_id FROM backups WHERE backup_created_at < CURDATE() - INTERVAL $days DAY $keep_clause");
-        if ($old) {
-            while ($row = mysqli_fetch_assoc($old)) {
-                if (backupDeleteById($mysqli, intval($row['backup_id']))) {
-                    $result['deleted']++;
-                }
-            }
-        }
-    }
-
     // Count-based removal
     if ($count > 0 && !empty($keep)) {
         $surplus = mysqli_query($mysqli, "SELECT backup_id FROM backups WHERE backup_status = 'Complete' $keep_clause");
@@ -953,8 +979,9 @@ function backupRunRetention(mysqli $mysqli): array
         }
     }
 
-    // Failed rows never had a usable file
-    $failed = mysqli_query($mysqli, "SELECT backup_id FROM backups WHERE backup_status = 'Failed' AND backup_created_at < CURDATE() - INTERVAL 7 DAY");
+    // Failed rows never had a usable file, and a Missing row's file is gone - each kept a while, to be seen
+    $failed = mysqli_query($mysqli, "SELECT backup_id FROM backups WHERE (backup_status = 'Failed' AND backup_created_at < CURDATE() - INTERVAL 7 DAY)
+        OR (backup_status = 'Missing' AND backup_created_at < CURDATE() - INTERVAL 30 DAY)");
     if ($failed) {
         while ($row = mysqli_fetch_assoc($failed)) {
             if (backupDeleteById($mysqli, intval($row['backup_id']))) {
@@ -1209,6 +1236,9 @@ function backupRestoreArchive(mysqli $mysqli, string $zip_path, string $key, ?st
         }
     }
 
+    // Who manages this ITFlow is its own, not the backup's - put back once the database is in (functions/managed.php)
+    $managed_kept = function_exists('managedRestoreKeep') ? managedRestoreKeep() : [];
+
     $say("Replacing the database");
 
     backupDropAllTables($mysqli);
@@ -1252,6 +1282,17 @@ function backupRestoreArchive(mysqli $mysqli, string $zip_path, string $key, ?st
 
     @unlink($rollback);
 
+    if (function_exists('managedRestorePut')) {
+        try {
+            $managed_said = managedRestorePut($managed_kept);
+            if ($managed_said !== '') {
+                $say($managed_said);
+            }
+        } catch (Throwable $e) {
+            $say("This ITFlow's connection to its manager couldn't be put back (" . $e->getMessage() . ") - connect it again with a new code from its manager");
+        }
+    }
+
     // --- uploads ---
     $uploads_zip = $temp_dir . "/uploads.zip";
     if (is_file($uploads_zip)) {
@@ -1267,6 +1308,10 @@ function backupRestoreArchive(mysqli $mysqli, string $zip_path, string $key, ?st
             return false;
         }
 
+        $storage_real = realpath(backupStorageDir());
+        $uploads_real = realpath($uploads_dir) ?: $uploads_dir;
+        $safe_entries = [];
+
         for ($i = 0; $i < $uz->numFiles; $i++) {
             $name = $uz->getNameIndex($i);
             if ($name === false) {
@@ -1279,6 +1324,27 @@ function backupRestoreArchive(mysqli $mysqli, string $zip_path, string $key, ?st
                 $error = "The database was restored but uploads.zip contains an unsafe path: $name";
                 return false;
             }
+
+            // An archive may carry uploads, it may not decide what the web server will run.
+            // A .htaccess / .user.ini that re-enables PHP in a directory our own guards keep
+            // inert is a code-execution path the moment the archive is attacker-supplied -
+            // and the setup restore accepts one before the first user exists. Uploads carry
+            // no such file of their own, and our guards are rewritten from source below
+            // regardless, so these entries are simply never extracted.
+            if (in_array(strtolower(basename($name)), ['.htaccess', '.user.ini', '.htpasswd'], true)) {
+                continue;
+            }
+
+            // Never let the archive write into the preserved backup storage directory - it
+            // survives the wipe, so anything landing there would stay without being re-guarded.
+            if ($storage_real !== false) {
+                $target = $uploads_real . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, rtrim($name, '/'));
+                if ($target === $storage_real || strpos($target, $storage_real . DIRECTORY_SEPARATOR) === 0) {
+                    continue;
+                }
+            }
+
+            $safe_entries[] = $name;
         }
 
         if (!is_dir($uploads_dir)) {
@@ -1290,7 +1356,7 @@ function backupRestoreArchive(mysqli $mysqli, string $zip_path, string $key, ?st
             backupEmptyDirectory($uploads_dir, [backupStorageDir()]);
         }
 
-        $extracted = $uz->extractTo($uploads_dir);
+        $extracted = empty($safe_entries) ? true : $uz->extractTo($uploads_dir, $safe_entries);
         $uz->close();
 
         if (!$extracted) {
@@ -1412,7 +1478,7 @@ function backupParseIniBytes($value): int
     }
 
     $unit = strtolower(substr($value, -1));
-    $number = (int)$value;
+    $number = intval($value);
 
     switch ($unit) {
         case 'g':
@@ -1428,12 +1494,5 @@ function backupParseIniBytes($value): int
 
 function backupFormatBytes($bytes): string
 {
-    $bytes = (float)$bytes;
-    $units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    $i = 0;
-    while ($bytes >= 1024 && $i < count($units) - 1) {
-        $bytes /= 1024;
-        $i++;
-    }
-    return round($bytes, $i === 0 ? 0 : 1) . ' ' . $units[$i];
+    return formatBytes($bytes);
 }

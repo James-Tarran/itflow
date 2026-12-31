@@ -33,6 +33,18 @@ function apiDeny($message) {
     exit();
 }
 
+// Why the key's user was refused a module at a level - what it needs, and what their role has.
+// Plain text, for apiDeny().
+function apiPermissionText($module, $level) {
+    global $api_user;
+    $label = roleModuleInfo()[$module]['label'] ?? ucfirst(str_replace('module_', '', (string) $module));
+    $level = max(1, min(3, intval($level)));
+    $has = intval(lookupUserPermission($module));
+    $role = permissionRoleName();
+    return "This needs " . ROLE_LEVELS[$level] . " on $label - the key's user, " . ($api_user['user_name'] ?? 'its user')
+        . ($role !== '' ? " ($role)" : '') . ", has " . ($has ? ROLE_LEVELS[min(3, $has)] : 'no access') . ". An admin can change their role in Admin > Users > Roles.";
+}
+
 // Can the signed-in (key's) user access this single client? Mirrors enforceClientAccess:
 // admin -> yes; explicit deny -> no; otherwise allowed if in the allow list or the
 // user has no allow list (unrestricted).
@@ -112,9 +124,9 @@ $sql_api_perms = mysqli_query($mysqli,
     "SELECT client_id, permission_type FROM user_client_permissions WHERE user_id = $session_user_id");
 while ($sql_api_perms && $prow = mysqli_fetch_assoc($sql_api_perms)) {
     if ($prow['permission_type'] === 'deny') {
-        $client_deny_array[] = (int) $prow['client_id'];
+        $client_deny_array[] = intval($prow['client_id']);
     } else {
-        $client_access_array[] = (int) $prow['client_id'];
+        $client_access_array[] = intval($prow['client_id']);
     }
 }
 
@@ -133,20 +145,65 @@ $resource_module = [
     'documents'     => 'module_support',
     'domains'       => 'module_support',
     'networks'      => 'module_support',
+    'network_ips'   => 'module_support',
+    'asset_interfaces' => 'module_support',
+    'asset_notes'   => 'module_support',
+    'racks'         => 'module_support',
+    'rack_units'    => 'module_support',
+    'services'      => 'module_support',
     'software'      => 'module_support',
+    'software_keys' => 'module_support',
     'tickets'       => 'module_support',
+    'files'         => 'module_support',
+    'folders'       => 'module_support',
     'ticket_replies' => 'module_support',
+    'ticket_ccs'    => 'module_support',
     'technicians'   => 'module_support',
+    'projects'      => 'module_support',
+    'tasks'         => 'module_support',
+    'task_approvals' => 'module_support',
+    'recurring_tickets' => 'module_support',
+    // Knowledge Base articles - api/v1/kb_articles/ also wants the Knowledge Base switched on (kbOn())
+    'kb_articles'   => 'module_support',
     'clients'       => 'module_client',
     'contacts'      => 'module_client',
+    'contact_notes' => 'module_client',
     'locations'     => 'module_client',
+    'portal_invites' => 'module_client',
     'vendors'       => 'module_client',
+    // A vendor's contacts follow the vendor - a client's the client module, ours Vendors (vendorModule()); api/v1/vendor_contacts/ checks
+    'vendor_contacts' => '',
     'invoices'      => 'module_sales',
+    'recurring_invoices' => 'module_sales',
     'invoice_items' => 'module_sales',
     'quotes'        => 'module_sales',
+    'quote_items'   => 'module_sales',
+    'recurring_invoice_items' => 'module_sales',
     'products'      => 'module_sales',
+    'contracts'     => 'module_sales',
+    'contract_hours' => 'module_sales',
+    'taxes'         => 'module_sales',
     'expenses'      => 'module_financial',
+    // Payments are accounting work - Financial, and api/v1/payments/ also needs Sales at Read to see the invoices (billingMoneyCan())
+    'payments'      => 'module_financial',
+    'accounts'      => 'module_financial',
+    'revenues'      => 'module_financial',
+    'transfers'     => 'module_financial',
+    'recurring_expenses' => 'module_financial',
     'credentials'   => 'module_credential',
+    // Each kind of tag is its record's module - api/v1/tags/ checks the kind
+    // asked about (tagApiKind()), so there is no one module to check here
+    'tags'          => '',
+    // Likewise each kind of category - api/v1/categories/ checks the kind (categoryApiKind())
+    'categories'    => '',
+    // Roles: an admin key reads them all, any other its own user's - api/v1/roles/read.php decides
+    'roles'         => '',
+    // Calendar events: one with no client is anyone's, a client's follows Clients (calendarEventCan()) - api/v1/events/ checks
+    'events'        => '',
+    // The calendars, to put events on - anyone reads them (api/v1/calendars/read.php)
+    'calendars'     => '',
+    // Trips: anyone logs and changes their own, someone else's needs Financial (tripCanEdit()) - api/v1/trips/ checks through tripSave()
+    'trips'         => '',
 ];
 
 // Operation -> required permission level (read = 1, create/update = 2, delete = 3).
@@ -155,6 +212,38 @@ $operation_level = [
     'create.php' => 2,
     'update.php' => 2,
     'delete.php' => 3,
+    // technicians/time.php only reads
+    'time.php'   => 1,
+    // files/download.php only reads
+    'download.php' => 1,
+    // Changing a record's state is an edit, as on its page
+    'archive.php'   => 2,
+    'unarchive.php' => 2,
+    'close.php'     => 2,
+    'resolve.php'   => 2,
+    'reopen.php'    => 2,
+    'send.php'      => 2,
+    'mark_sent.php' => 2,
+    'cancel.php'    => 2,
+    'accept.php'    => 2,
+    'decline.php'   => 2,
+    'invoice.php'   => 2,
+    'status.php'    => 2,
+    'complete.php'  => 2,
+    'approve.php'   => 2,
+    'raise.php'     => 2,
+    'apply_template.php' => 2,
+    'seats.php'     => 2,
+    'renew.php'     => 2,
+    'skip.php'      => 2,
+    'record.php'    => 2,
+    'move_on.php'   => 2,
+    'activate.php'  => 2,
+    'withdraw.php'  => 2,
+    'draw.php'      => 2,
+    'put_back.php'  => 2,
+    'recurring.php' => 2,
+    'unlink.php'    => 2,
 ];
 
 if (!isset($resource_module[$resource])) {
@@ -164,9 +253,37 @@ if (!isset($resource_module[$resource])) {
     apiDeny("This API resource is not mapped to a permission module.");
 }
 
-$required_level = $operation_level[$operation_file] ?? 2;
-if (lookupUserPermission($resource_module[$resource]) < $required_level) {
-    apiDeny("The user linked to this API key does not have permission for this action.");
+// Where a resource's page asks less than its file's name says - a CC comes off a ticket as an edit of the
+// ticket, at Modify, as the x beside them on its page does, not a delete at Full
+$resource_operation_level = [
+    'ticket_ccs' => ['delete.php' => 2],
+    // A vendor's contact comes off as an edit of the vendor, as on its page
+    'vendor_contacts' => ['delete.php' => 2],
+];
+
+// The part of ITFlow a resource belongs to - switched off in Admin > Settings > Modules, its calls are refused
+// as its pages are. Trips, calendar events and Knowledge Base articles check their own (moduleOn()) in their files.
+$resource_feature = [
+    'assets' => 'itdoc', 'asset_interfaces' => 'itdoc', 'asset_notes' => 'itdoc', 'certificates' => 'itdoc', 'credentials' => 'itdoc',
+    'documents' => 'itdoc', 'domains' => 'itdoc', 'files' => 'itdoc', 'folders' => 'itdoc', 'networks' => 'itdoc', 'network_ips' => 'itdoc',
+    'racks' => 'itdoc', 'rack_units' => 'itdoc', 'services' => 'itdoc', 'software' => 'itdoc', 'software_keys' => 'itdoc',
+    'tickets' => 'ticketing', 'ticket_replies' => 'ticketing', 'ticket_ccs' => 'ticketing', 'projects' => 'ticketing', 'tasks' => 'ticketing',
+    'task_approvals' => 'ticketing', 'recurring_tickets' => 'ticketing',
+    'invoices' => 'accounting', 'invoice_items' => 'accounting', 'recurring_invoices' => 'accounting', 'recurring_invoice_items' => 'accounting',
+    'quotes' => 'accounting', 'quote_items' => 'accounting', 'products' => 'accounting', 'contracts' => 'accounting', 'contract_hours' => 'accounting',
+    'taxes' => 'accounting', 'expenses' => 'accounting', 'recurring_expenses' => 'accounting', 'payments' => 'accounting', 'revenues' => 'accounting',
+    'accounts' => 'bookkeeping', 'transfers' => 'bookkeeping',
+    'portal_invites' => 'portal',
+];
+// The switches themselves - an endpoint loads the settings, if at all, after this runs
+moduleSwitchesLoad();
+if (isset($resource_feature[$resource]) && !moduleOn($resource_feature[$resource])) {
+    apiDeny(moduleOffText($resource_feature[$resource]));
+}
+
+$required_level = $resource_operation_level[$resource][$operation_file] ?? $operation_level[$operation_file] ?? 2;
+if ($resource_module[$resource] !== '' && lookupUserPermission($resource_module[$resource]) < $required_level) {
+    apiDeny(apiPermissionText($resource_module[$resource], $required_level));
 }
 
 // --- 3) Target client for writes: taken from the request, validated against the user ---
@@ -177,8 +294,14 @@ if (lookupUserPermission($resource_module[$resource]) < $required_level) {
 // permission at all, just an optional filter applied inside apiClientScopeSql().
 $client_id = intval($_POST['client_id'] ?? $_GET['client_id'] ?? 0);
 $client_id_supplied = isset($_POST['client_id']) || isset($_GET['client_id']);
-$is_write = in_array($operation_file, ['create.php', 'update.php', 'delete.php'], true);
-if ($is_write && !apiUserCanAccessClient($client_id)) {
+// Everything but a read is a write - archive, unarchive, resolve and close act on one
+// client's record just as update does, so they name a client the user can reach too.
+// Listing the reads, not the writes, keeps a new kind of write from slipping past.
+$is_write = !in_array($operation_file, ['read.php', 'time.php', 'download.php'], true);
+// Records that are no client's - Knowledge Base articles - take no target client, as on their pages:
+// an agent limited to some clients writes them there too
+$resource_without_client = ['kb_articles'];
+if ($is_write && !in_array($resource, $resource_without_client, true) && !apiUserCanAccessClient($client_id)) {
     // Writes act on a single client the caller names (client_id 0 = a global record).
     // The user must be able to access it - this also blocks a restricted user from
     // writing global (client_id 0) records, which their access does not include.

@@ -3,16 +3,20 @@
 /*
  * API - tickets/reply.php
  * Adds a reply/note to a ticket. Mirrors the agent UI's ticket reply flow
- * (agent/post/ticket.php): a Public reply bumps ticket_updated_at and can
- * optionally queue a notification email to the ticket's contact, exactly
- * like picking "Public + Email" in the UI.
+ * (agent/post/ticket.php): a Public reply bumps ticket_updated_at, counts as
+ * the first response, and can optionally be emailed as a reply in ITFlow is -
+ * to the ticket's contact and its CCs.
+ *
+ * ticket_replies/create.php is ITFlow's own endpoint for this. This one is
+ * kept for what already calls it - its parameters, defaults and answer
+ * differ: a reply here is Public unless it says otherwise.
  *
  * POST Parameters:
- *   api_key (required)
  *   ticket_id (required)
  *   reply (required) - the reply/note text
  *   reply_type (optional) - "Public" (default) or "Internal"
- *   notify (optional) - 1 (default) to also email the contact on a Public reply, 0 to skip
+ *   notify (optional) - 1 (default) to also email a Public reply, 0 to skip
+ *   client_id (optional) - needed when the key's user is limited to certain clients
  */
 
 require_once '../validate_api_key.php';
@@ -30,67 +34,43 @@ $update_count = false;
 
 if (!empty($ticket_id) && $reply !== '') {
 
-    $ticket_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tickets.*, ticket_statuses.ticket_status_name, contacts.contact_name, contacts.contact_email
-        FROM tickets
-        LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
-        LEFT JOIN contacts ON ticket_contact_id = contact_id
-        WHERE ticket_id = $ticket_id LIMIT 1"));
-
+    // Within the key user's clients - and the client named, when one is
+    $ticket_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_id = $ticket_id " . apiClientScopeSql('ticket_client_id') . " LIMIT 1"));
     $ticket_client_id = intval($ticket_row['ticket_client_id'] ?? 0);
 
-    // Scope check: an "ALL CLIENTS" key (client_id 0) may reply to any ticket,
-    // a client-restricted key only to its own client's tickets.
-    if ($ticket_row && ($client_id == 0 || $ticket_client_id == $client_id)) {
+    // A closed ticket takes no replies, as on its page
+    if ($ticket_row && $ticket_row['ticket_closed_at'] === null && ($client_id == 0 || $ticket_client_id === intval($client_id))) {
 
         $ticket_prefix = escapeSql($ticket_row['ticket_prefix']);
         $ticket_number = intval($ticket_row['ticket_number']);
-        $ticket_subject = escapeSql($ticket_row['ticket_subject']);
-        $ticket_status_name = escapeSql($ticket_row['ticket_status_name']);
-        $ticket_first_response_at = escapeSql($ticket_row['ticket_first_response_at']);
-        $contact_name = escapeSql($ticket_row['contact_name']);
-        $contact_email = escapeSql($ticket_row['contact_email']);
-        $url_key = escapeSql($ticket_row['ticket_url_key']);
 
         $insert_sql = mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$reply', ticket_reply_type = '$reply_type', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
 
         if ($insert_sql) {
+            $reply_id = mysqli_insert_id($mysqli);
             $update_count = 1;
+
+            // Pictures in it as data kept as the ticket's files (functions/ticket_pictures.php)
+            ticketPicturesSaveReply($reply_id);
 
             mysqli_query($mysqli, "UPDATE tickets SET ticket_updated_at = NOW() WHERE ticket_id = $ticket_id");
 
-            if (empty($ticket_first_response_at) && $reply_type == 'Public') {
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticket_id");
+            // First response, and whether it met the SLA (functions/sla.php)
+            if ($reply_type == 'Public' && empty($ticket_row['ticket_first_response_at'])) {
+                setTicketFirstResponse($ticket_id);
             }
 
             logAudit("Ticket", "Reply", "$ticket_prefix$ticket_number replied to via API ($api_key_name) and was a $reply_type reply", $ticket_client_id, $ticket_id);
             logAudit("API", "Success", "Replied to ticket $ticket_prefix$ticket_number via API ($api_key_name)", $ticket_client_id);
 
-            // Email the contact, mirroring agent/post/ticket.php's "Public + Email" flow
-            if ($reply_type == 'Public' && $notify == 1 && !empty($config_smtp_provider) && filter_var($contact_email, FILTER_VALIDATE_EMAIL)) {
-
-                $config_base_url_esc = escapeSql($config_base_url);
-                $config_ticket_from_email_esc = escapeSql($config_ticket_from_email);
-                $config_ticket_from_name_esc = escapeSql($config_ticket_from_name);
-
-                $company_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT company_name FROM companies WHERE company_id = 1"));
-                $company_name = escapeSql($company_row['company_name']);
-
-                $subject = "Ticket update - [$ticket_prefix$ticket_number] - $ticket_subject";
-                $body = "<i style=\'color: #808080\'>##- Please type your reply above this line -##</i><br><br>Hello $contact_name,<br><br>Your ticket regarding $ticket_subject has been updated.<br><br>--------------------------------<br>$reply<br>--------------------------------<br><br>Ticket: $ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Status: $ticket_status_name<br>Portal: <a href=\'https://$config_base_url_esc/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$url_key\'>View ticket</a><br><br>--<br>$company_name - Support<br>$config_ticket_from_email_esc";
-
-                $data = [[
-                    'from' => $config_ticket_from_email_esc,
-                    'from_name' => $config_ticket_from_name_esc,
-                    'recipient' => $contact_email,
-                    'recipient_name' => $contact_name,
-                    'subject' => $subject,
-                    'body' => $body
-                ]];
-
-                addToMailQueue($data);
+            // Email it as a reply in ITFlow is - in the ticket's conversation, and kept with the reply (functions/ticket.php)
+            if ($reply_type == 'Public' && $notify == 1) {
+                ticketMailReply($ticket_id, (string) getFieldById('ticket_replies', $reply_id, 'ticket_reply'), '', false, [], $reply_id);
+            } else {
+                ticketReplyEmailed($reply_id, false);
             }
 
-            customAction($reply_type == 'Internal' ? 'ticket_reply_agent_internal' : 'reply_reply_agent_public', $ticket_id);
+            triggerCustomAction($reply_type == 'Internal' ? 'ticket_reply_agent_internal' : 'reply_reply_agent_public', $ticket_id);
         }
     }
 }

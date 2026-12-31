@@ -11,8 +11,10 @@
  * inside the request - same mechanism as Queue Update, and the page shows "Checking" until
  * the dispatcher consumes the flag.
  *
- * Safe to run twice: it reads and overwrites, and changes nothing outside the three settings
- * columns it owns.
+ * Safe to run twice: it reads and overwrites, and changes nothing outside the settings
+ * columns it owns. Besides the commits it stores what the Update page shows about the update
+ * (updateCheckDetails()): the release it brings, the changelog up to it, and the files this
+ * install has changed that updating would put back.
  */
 
 // Set working directory to the directory this cron script lives at.
@@ -70,12 +72,31 @@ if ($updates->result !== 0) {
 }
 
 $update_check_latest = escapeSql($updates->latest_version);
-$update_check_commits = escapeSql((string) json_encode($updates->pending_commits));
+// Kept in a TEXT column (64 KB): the newest 100 - all the Update page lists - each subject cut to 300 characters,
+// and fewer if that still doesn't fit. A long run of long subjects was "Data too long" and stopped the check.
+// The Update page counts them all from config_update_details (updateCheckDetails()).
+$update_check_list = array_map(function ($commit) {
+    $commit[2] = mb_strlen((string) $commit[2]) > 300 ? mb_substr((string) $commit[2], 0, 299) . '…' : (string) $commit[2];
+    return $commit;
+}, array_slice($updates->pending_commits, 0, 100));
+$update_check_json = (string) json_encode($update_check_list);
+while (strlen($update_check_json) > 60000 && $update_check_list) {
+    array_pop($update_check_list);
+    $update_check_json = (string) json_encode($update_check_list);
+}
+$update_check_commits = escapeSql($update_check_json);
 
 mysqli_query($mysqli, "UPDATE settings SET
     config_update_latest_commit = '$update_check_latest',
     config_update_pending_commits = '$update_check_commits',
     config_update_checked_at = '" . date('Y-m-d H:i:s') . "'
     WHERE company_id = 1");
+
+// Arrives with a later migration than the columns above. Not escapeSql(): it strips anything
+// tag-shaped, and the changelog quotes markup in its examples
+if (settingsColumnExists($mysqli, 'config_update_details')) {
+    $update_check_details = mysqli_real_escape_string($mysqli, (string) json_encode(updateCheckDetails(count($updates->pending_commits))));
+    mysqli_query($mysqli, "UPDATE settings SET config_update_details = '$update_check_details' WHERE company_id = 1");
+}
 
 echo count($updates->pending_commits) . " commit(s) behind the remote\n";

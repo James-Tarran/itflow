@@ -46,4 +46,8 @@ if (isset($_GET['asset_id'])) {
 }
 
 // Output
+$api_tag_entity = 'asset'; // each one's tags
+$api_asset_specs = true; // and its details (functions/asset_type.php)
+$api_asset_rmm = true; // and its devices in an RMM (functions/rmm.php)
+$api_links = [['asset', 'contact', 'asset_contact_ids']]; // and who it is assigned to
 require_once "../read_output.php";

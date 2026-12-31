@@ -1,48 +1,205 @@
 <?php
+
+/*
+ * Your account > Preferences - how ITFlow looks and behaves for you: light
+ * or dark, compact rows, your time zone, your colour on the calendar, the page you open
+ * ITFlow on and whether a ticket's timer runs from opening it (functions/user.php,
+ * once the 4.5.0 update has made them yours), whether you are emailed tickets
+ * assigned to you and client replies on tickets you help on (once the 4.5.1
+ * update has), the weekly summary for an admin (once the 4.5.2 update has made it theirs,
+ * functions/weekly_summary.php), your reminders before work
+ * booked for you (functions/calendar_reminders.php), whether you are reminded to fill
+ * in your timesheet (functions/timesheets.php), and your desk phone, whose calls pop up
+ * in ITFlow (functions/phone.php).
+ */
+
 require_once "includes/inc_all_user.php";
 
-$row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_config_calendar_first_day FROM user_settings WHERE user_id = $session_user_id"));
-$user_config_calendar_first_day = intval($row['user_config_calendar_first_day']);
+$me = userRow($session_user_id);
+$compact_rows = intval($me['user_config_compact_rows'] ?? 0);
+$booking_reminder = isset($me['user_config_booking_reminder']) && $me['user_config_booking_reminder'] !== null ? intval($me['user_config_booking_reminder']) : null;
+$reminder_email = intval($me['user_config_reminder_email'] ?? 0);
+$phone_lines = phoneSystemsExist() ? phoneLineChoices() : [];
+$phone_line = phoneLineForUser(intval($session_user_id));
+// Your start page and ticket timer - yours from the 4.5.0 update (functions/user.php); any page of /agent/ can be typed
+$moved_ready = settingsMovedReady();
+$my_moved = userMovedPreferences($session_user_id);
+// The emails about your tickets - yours from the 4.5.1 update (functions/user.php)
+$my_tickets = userTicketPreferences($session_user_id);
+$start_pages = settingsStartPages();
+if (!isset($start_pages[$my_moved['start_page']])) {
+    $start_pages[$my_moved['start_page']] = $my_moved['start_page'];
+}
 
 ?>
 
-<div class="card card-dark">
-    <div class="card-header">
-        <h3 class="card-title"><i class="fas fa-fw fa-globe me-2"></i>Preferences</h3>
+<div class="card">
+    <div class="card-header bg-dark">
+        <h3 class="card-title"><i class="fas fa-fw fa-sliders-h me-2"></i>Preferences</h3>
     </div>
-    <div class="card-body">
+    <form action="post.php" method="post" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
-        <form action="post.php" method="post" enctype="multipart/form-data" autocomplete="off">
-            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-
-            <div class="mb-3">
-                <h5>Dark Mode</h5>
-
-                <div class="btn-group" role="group">
-                    <input class="btn-check" type="radio" name="dark_mode" id="light-mode" autocomplete="off" <?php if ($user_config_theme_dark === 0) { echo "checked"; } ?>>
-                    <label class="btn btn-outline-primary" for="light-mode"><i class="fas fa-sun me-2"></i>Light</label>
-                    <input class="btn-check" type="radio" name="dark_mode" id="dark-mode" autocomplete="off" value="1" <?php if ($user_config_theme_dark === 1) { echo "checked"; } ?>>
-                    <label class="btn btn-outline-dark" for="dark-mode"><i class="fas fa-moon me-2"></i>Dark</label>
+        <div class="card-body">
+            <div class="row g-4">
+                <div class="col-12">
+                    <label class="form-label d-block">Theme</label>
+                    <div class="d-flex flex-wrap gap-2" role="group" aria-label="Theme">
+                        <input class="btn-check" type="radio" name="dark_mode" id="themeLight" value="0" autocomplete="off" <?= $user_config_theme_dark === 0 ? 'checked' : '' ?>>
+                        <label class="btn btn-outline-secondary itflow-theme-pick" for="themeLight">
+                            <span class="itflow-mode-swatch is-light" aria-hidden="true"></span><i class="fas fa-sun me-2"></i>Light
+                        </label>
+                        <input class="btn-check" type="radio" name="dark_mode" id="themeDark" value="1" autocomplete="off" <?= $user_config_theme_dark === 1 ? 'checked' : '' ?>>
+                        <label class="btn btn-outline-secondary itflow-theme-pick" for="themeDark">
+                            <span class="itflow-mode-swatch is-dark" aria-hidden="true"></span><i class="fas fa-moon me-2"></i>Dark
+                        </label>
+                    </div>
                 </div>
-            </div>
 
-            <div class="mb-3">
-                <label>Calendar starts on<strong class="text-danger">*</strong></label>
-                <div class="input-group">
-                        <span class="input-group-text"><i class="fa fa-fw fa-calendar-day"></i></span>
-                    <select class="form-select select2" name="calendar_first_day" required>
-                        <option <?php if ($user_config_calendar_first_day == '0') { echo "selected"; } ?> value="0" >Sunday</option>
-                        <option <?php if ($user_config_calendar_first_day == '1') { echo "selected"; } ?> value="1" >Monday</option>
-                    </select>
-                </div>
-            </div>
+                <?php if (compactRowsReady()) { ?>
+                    <div class="col-12">
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="compact_rows" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" name="compact_rows" id="compactRows" value="1" <?= $compact_rows ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="compactRows">Compact rows</label>
+                        </div>
+                        <div class="form-text">Tighter rows on lists, so more fit on screen.</div>
+                    </div>
+                <?php } ?>
 
+                <?php if ($moved_ready) { ?>
+                    <div class="col-md-6">
+                        <label class="form-label">Open ITFlow on</label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fas fa-fw fa-home"></i></span>
+                            <select class="form-select select2" name="start_page" data-tags="true">
+                                <?php foreach ($start_pages as $page => $page_name) { ?>
+                                    <option value="<?= escapeHtml($page) ?>" <?= $page === $my_moved['start_page'] ? 'selected' : '' ?>><?= escapeHtml($page_name) ?></option>
+                                <?php } ?>
+                            </select>
+                        </div>
+                        <div class="form-text">After signing in, and from the logo. Any page of ITFlow can be typed - tickets.php?status=Open, say.</div>
+                    </div>
+                    <?php if ($config_module_enable_ticketing) { ?>
+                        <div class="col-md-6 align-self-center">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="timer_autostart" value="0">
+                                <input class="form-check-input" type="checkbox" role="switch" name="timer_autostart" id="timerAutostart" value="1" <?= $my_moved['timer_autostart'] ? 'checked' : '' ?>>
+                                <label class="form-check-label" for="timerAutostart">Start a ticket's timer when I open it</label>
+                            </div>
+                            <div class="form-text">Rather than when you press start. A reply or note puts the time on the ticket and stops it.</div>
+                        </div>
+                    <?php } ?>
+                <?php } ?>
+
+                <?php if ($config_module_enable_ticketing && userTicketPreferencesReady()) { ?>
+                    <div class="col-md-6 align-self-center">
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="notify_assigned_email" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" name="notify_assigned_email" id="notifyAssignedEmail" value="1" <?= $my_tickets['assigned_email'] ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="notifyAssignedEmail">Email me tickets assigned to me</label>
+                        </div>
+                        <div class="form-text">When someone else assigns you one, or several at once. It always comes as a notification.</div>
+                    </div>
+                    <?php if (ticketHelpersReady()) { ?>
+                        <div class="col-md-6 align-self-center">
+                            <div class="form-check form-switch">
+                                <input type="hidden" name="notify_helper_replies" value="0">
+                                <input class="form-check-input" type="checkbox" role="switch" name="notify_helper_replies" id="notifyHelperReplies" value="1" <?= $my_tickets['helper_replies'] ? 'checked' : '' ?>>
+                                <label class="form-check-label" for="notifyHelperReplies">Email me client replies on tickets I help on</label>
+                            </div>
+                            <div class="form-text">On a ticket that is yours, you always get them.</div>
+                        </div>
+                    <?php } ?>
+                <?php } ?>
+
+                <?php if (!empty($session_is_admin) && weeklySummaryPersonalReady()) { ?>
+                    <div class="col-12" data-weekly-summary>
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="weekly_summary" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" name="weekly_summary" id="weeklySummary" value="1" <?= weeklySummaryFor($session_user_id) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="weeklySummary">Email me the weekly summary</label>
+                        </div>
+                        <div class="form-text">
+                            Early each Monday: how the last week went beside the week before - tickets opened and resolved, SLAs missed, ratings, time logged, new clients, what was invoiced and paid - and what needs a look.
+                            <?php if (empty($config_smtp_provider)) { ?>
+                                <span class="text-warning-emphasis">Mail sending is off, so it can't go yet.</span>
+                            <?php } else { ?>
+                                <button type="submit" form="weeklySummaryNow" class="btn btn-link btn-sm p-0 align-baseline" data-weekly-now>Send me one now</button> to see what it looks like.
+                            <?php } ?>
+                        </div>
+                    </div>
+                <?php } ?>
+
+                <?php if (moduleOn('timesheets') && timesheetPerson($session_user_id)['keeps']) { ?>
+                    <div class="col-12">
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="timesheet_reminders" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" name="timesheet_reminders" id="timesheetReminders" value="1" <?= timesheetRemindersOn($session_user_id) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="timesheetReminders">Remind me to fill in my timesheet</label>
+                        </div>
+                        <div class="form-text">When Admin > Settings > Timesheets sends reminders - on a pay period's last day, and when the last one is late. A notification and an email.</div>
+                    </div>
+                <?php } ?>
+
+                <?= timezoneField($session_user_id, 'col-12') ?>
+
+                <?= calendarAgentColorField($session_user_id, 'col-12', true) ?>
+
+                <?php if (calendarRemindersReady()) { ?>
+                    <div class="col-md-6">
+                        <label class="form-label">Remind me before work booked for me</label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fas fa-fw fa-bell"></i></span>
+                            <select class="form-select select2" name="booking_reminder">
+                                <?= calendarReminderOptions($booking_reminder) ?>
+                            </select>
+                        </div>
+                        <div class="form-text">Visits and calls booked on tickets assigned to you. Each event on the calendar has its own reminder.</div>
+                    </div>
+                    <div class="col-md-6 align-self-center">
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="reminder_email" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" name="reminder_email" id="reminderEmail" value="1" <?= $reminder_email ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="reminderEmail">Email me reminders too</label>
+                        </div>
+                        <div class="form-text">They always come as a notification.</div>
+                    </div>
+                <?php } ?>
+
+                <?php if (phoneSystemsExist()) { ?>
+                    <div class="col-md-6">
+                        <label class="form-label">My desk phone</label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fas fa-fw fa-phone"></i></span>
+                            <select class="form-select select2" name="phone_line">
+                                <option value="">- None -</option>
+                                <?php if ($phone_line !== '' && !isset($phone_lines[$phone_line])) { ?>
+                                    <option value="<?= escapeHtml($phone_line) ?>" selected><?= escapeHtml($phone_line) ?></option>
+                                <?php } ?>
+                                <?php foreach ($phone_lines as $line => [$label, $about]) { ?>
+                                    <option value="<?= escapeHtml($line) ?>" <?= $line === $phone_line ? 'selected' : '' ?><?= selectOptionData(['description' => $about]) ?>><?= escapeHtml($label) ?></option>
+                                <?php } ?>
+                            </select>
+                        </div>
+                        <div class="form-text">Calls on it pop up with who's calling, their client and open tickets, wherever you are in ITFlow.</div>
+                    </div>
+                <?php } ?>
+            </div>
+        </div>
+        <div class="card-footer">
             <button type="submit" name="edit_your_user_preferences" class="btn btn-primary"><i class="fas fa-check me-2"></i>Save</button>
-
-        </form>
-
-    </div>
+        </div>
+    </form>
 </div>
+
+<?php if (!empty($session_is_admin) && weeklySummaryPersonalReady()) { ?>
+    <!-- The weekly summary for the last seven days, now, to you -->
+    <form id="weeklySummaryNow" action="post.php" method="post" hidden>
+        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+        <input type="hidden" name="send_weekly_summary_now" value="1">
+    </form>
+<?php } ?>
 
 <?php
 require_once "../../includes/footer.php";

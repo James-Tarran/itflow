@@ -1,10 +1,48 @@
 <?php
 
 /*
- * ITFlow - GET/POST request handler for tasks
+ * ITFlow - GET/POST request handler for projects
+ *
+ * Every handler loads the project through projectForRequest() or
+ * projectsForBulk() (functions/project.php): it exists, the agent has the
+ * support module at the level asked, and may reach its client - a project
+ * with no client is internal work any agent can reach. A ticket goes on a
+ * project only when the agent may reach it and it is the project's client's
+ * (an internal project takes any). A project is completed once none of its
+ * tickets is open.
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
+
+/** What the add and edit forms post, checked - or back with an error. $client_id is the project's. */
+function projectFromPost($client_id) {
+    $name = trim((string) ($_POST['name'] ?? ''));
+    if ($name === '') {
+        flashAlert('A project needs a name', 'error');
+        redirect();
+    }
+    $start = projectDateSql($_POST['start'] ?? '');
+    $due = projectDateSql($_POST['due_date'] ?? '');
+    if ($start !== 'NULL' && $due !== 'NULL' && $due < $start) {
+        flashAlert('The due date is before the start date', 'error');
+        redirect();
+    }
+    $budget = projectBudgetHours($_POST['budget_hours'] ?? '');
+    return [
+        'name' => escapeSql(mb_substr($name, 0, 255)),
+        'description' => escapeSql(trim((string) ($_POST['description'] ?? ''))),
+        'start' => $start,
+        'due' => $due,
+        'budget' => $budget === null ? 'NULL' : number_format($budget, 2, '.', ''),
+        'manager' => ticketAgentId($_POST['project_manager'] ?? 0),
+        'contact' => projectContactId($_POST['contact_id'] ?? 0, $client_id),
+    ];
+}
+
+/** The project page, or the list when the project is gone - inside its client when it has one. */
+function projectBackUrl($client_id, $project_id = 0) {
+    return $project_id ? projectUrl($project_id, $client_id) : 'projects.php' . (intval($client_id) ? '?client_id=' . intval($client_id) : '');
+}
 
 if (isset($_POST['add_project'])) {
 
@@ -12,87 +50,43 @@ if (isset($_POST['add_project'])) {
 
     enforceUserPermission('module_support', 2);
 
-    $project_name = escapeSql($_POST['name']);
-    $project_description = escapeSql($_POST['description']);
-    $due_date = escapeSql($_POST['due_date']);
-    $project_manager = intval($_POST['project_manager']);
-    $client_id = intval($_POST['client_id']);
-    $project_template_id = intval($_POST['project_template_id']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
+    // A client of the agent's, or none - internal work
+    $client_id = intval($_POST['client_id'] ?? 0);
     if ($client_id) {
+        if (!getFieldById('clients', $client_id, 'client_name')) {
+            flashAlert('That client no longer exists', 'error');
+            redirect();
+        }
         enforceClientAccess();
     }
 
-    // Sanitize Project Prefix
-    $config_project_prefix = escapeSql($config_project_prefix);
+    $p = projectFromPost($client_id);
 
-    // Atomically increment and get the new project number
-    mysqli_query($mysqli, "
-        UPDATE settings
-        SET
-            config_project_next_number = LAST_INSERT_ID(config_project_next_number),
-            config_project_next_number = config_project_next_number + 1
-        WHERE company_id = 1
-    ");
+    $project_template_id = intval($_POST['project_template_id'] ?? 0);
+    if ($project_template_id && !mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM project_templates WHERE project_template_id = $project_template_id AND project_template_archived_at IS NULL"))) {
+        $project_template_id = 0;
+    }
 
-    $project_number = mysqli_insert_id($mysqli);
+    $project_number = projectNextNumber();
+    $project_prefix = escapeSql($config_project_prefix);
 
-    mysqli_query($mysqli, "INSERT INTO projects SET project_prefix = '$config_project_prefix', project_number = $project_number, project_name = '$project_name', project_description = '$project_description', project_due = '$due_date', project_manager = $project_manager, project_client_id = $client_id");
+    mysqli_query($mysqli, "INSERT INTO projects SET project_prefix = '$project_prefix', project_number = $project_number, project_name = '{$p['name']}',
+        project_description = '{$p['description']}', project_start = {$p['start']}, project_due = {$p['due']}, project_budget_hours = {$p['budget']},
+        project_manager = {$p['manager']}, project_contact_id = {$p['contact']}, project_client_id = $client_id");
 
     $project_id = mysqli_insert_id($mysqli);
+    $row = projectRow($project_id);
 
-    // If project template is selected add Ticket Templates and convert them to real tickets
-    if($project_template_id) {
-         // Get Associated Ticket Templates
-        $sql_ticket_templates = mysqli_query($mysqli, "SELECT ticket_template_details, project_template_ticket_templates.ticket_template_id,
-            ticket_template_order, ticket_template_subject FROM ticket_templates, project_template_ticket_templates
-            WHERE ticket_templates.ticket_template_id = project_template_ticket_templates.ticket_template_id
-            AND project_template_ticket_templates.project_template_id = $project_template_id");
-        $ticket_template_count = mysqli_num_rows($sql_ticket_templates);
+    // A template's tickets - to the manager when asked
+    $raised = $project_template_id ? projectApplyTemplate($row, $project_template_id, intval($_POST['assign_to_manager'] ?? 0) ? $p['manager'] : 0) : 0;
 
-        while ($row = mysqli_fetch_assoc($sql_ticket_templates)) {
-            $ticket_template_id = intval($row['ticket_template_id']);
-            $ticket_template_order = intval($row['ticket_template_order']);
-            $ticket_template_subject = escapeSql($row['ticket_template_subject']);
-            $ticket_template_details = mysqli_escape_string($mysqli, $row['ticket_template_details']);
+    projectNotifyManager($row, $p['manager']);
 
-            // Atomically increment and get the new ticket number
-            mysqli_query($mysqli, "
-                UPDATE settings
-                SET
-                    config_ticket_next_number = LAST_INSERT_ID(config_ticket_next_number),
-                    config_ticket_next_number = config_ticket_next_number + 1
-                WHERE company_id = 1
-            ");
+    logAudit("Project", "Create", "$session_name created project " . escapeSql(projectReference($row)) . " - {$p['name']}", $client_id, $project_id);
 
-            $ticket_number = mysqli_insert_id($mysqli);
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> created" . ($raised ? " with <strong>$raised</strong> ticket" . ($raised === 1 ? '' : 's') . " from the template" : ''));
 
-            mysqli_query($mysqli, "INSERT INTO tickets SET ticket_prefix = '$config_ticket_prefix', ticket_number = $ticket_number, ticket_subject = '$ticket_template_subject', ticket_details = '$ticket_template_details', ticket_priority = 'Medium', ticket_status = 1, ticket_created_by = $session_user_id, ticket_client_id = $client_id, ticket_project_id = $project_id");
-
-            $ticket_id = mysqli_insert_id($mysqli);
-            applyTicketSla($ticket_id);
-
-            // Task Templates for Ticket template and add the to the ticket
-            $sql_task_templates = mysqli_query($mysqli,
-                "SELECT task_template_id, task_template_name, task_template_order FROM task_templates WHERE task_template_ticket_template_id = $ticket_template_id");
-            $task_template_count = mysqli_num_rows($sql_task_templates);
-
-            while ($row = mysqli_fetch_assoc($sql_task_templates)) {
-                $task_template_id = intval($row['task_template_id']);
-                $task_template_order = intval($row['task_template_order']);
-                $task_template_name = escapeSql($row['task_template_name']);
-
-                mysqli_query($mysqli,"INSERT INTO tasks SET task_name = '$task_template_name', task_order = $task_template_order, task_ticket_id = $ticket_id");
-            } // End task Loop
-        } // End Ticket Loop
-    } // End If Project Template
-
-    logAudit("Project", "Create", "$session_name created project $project_name", $client_id, $project_id);
-
-    flashAlert("You created Project <strong>$project_name</strong>");
-
-    redirect();
+    redirect(projectBackUrl($client_id, $project_id));
 
 }
 
@@ -100,55 +94,65 @@ if (isset($_POST['edit_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_POST['project_id'] ?? 0, 2);
+    $project_id = intval($row['project_id']);
 
-    $project_id = intval($_POST['project_id']);
-    $project_name = escapeSql($_POST['name']);
-    $project_description = escapeSql($_POST['description']);
-    $due_date = escapeSql($_POST['due_date']);
-    $project_manager = intval($_POST['project_manager']);
-    
-    $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
+    if (!empty($row['project_archived_at'])) {
+        flashAlert("Project <strong>" . escapeHtml(projectReference($row)) . "</strong> is archived - restore it to change it", 'error');
+        redirect();
     }
 
-    mysqli_query($mysqli, "UPDATE projects SET project_name = '$project_name', project_description = '$project_description', project_due = '$due_date', project_manager = $project_manager WHERE project_id = $project_id");
+    $p = projectFromPost($client_id);
 
-    logAudit("Project", "Edit", "$session_name edited project $project_name", $client_id, $project_id);
+    mysqli_query($mysqli, "UPDATE projects SET project_name = '{$p['name']}', project_description = '{$p['description']}', project_start = {$p['start']},
+        project_due = {$p['due']}, project_budget_hours = {$p['budget']}, project_manager = {$p['manager']}, project_contact_id = {$p['contact']}
+        WHERE project_id = $project_id");
 
-    flashAlert("Project <strong>$project_name</strong> edited");
+    if ($p['manager'] !== intval($row['project_manager'])) {
+        projectNotifyManager($row, $p['manager']);
+    }
+
+    logAudit("Project", "Edit", "$session_name edited project " . escapeSql(projectReference($row)) . " - {$p['name']}", $client_id, $project_id);
+
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . stripslashes($p['name'])) . "</strong> saved");
 
     redirect();
 
 }
 
-if (isset($_GET['close_project'])) {
+// close_project is the old name, from links made before Complete
+if (isset($_GET['complete_project']) || isset($_GET['close_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_GET['complete_project'] ?? $_GET['close_project'], 2);
 
-    $project_id = intval($_GET['close_project']);
-
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = escapeSql($row['project_name']);
-    $client_id = intval($row['project_client_id']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
+    $why_not = projectComplete($row);
+    if ($why_not !== '') {
+        flashAlert("Project <strong>" . escapeHtml(projectReference($row)) . "</strong> can't be completed - " . escapeHtml($why_not), 'error');
+        redirect();
     }
 
-    mysqli_query($mysqli, "UPDATE projects SET project_completed_at = NOW() WHERE project_id = $project_id");
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> completed");
 
-    logAudit("Project", "Close", "$session_name closed project $project_name", $client_id, $project_id);
+    redirect();
 
-    flashAlert("Project <strong>$project_name</strong> closed");
+}
+
+if (isset($_GET['reopen_project'])) {
+
+    validateCSRFToken();
+
+    $row = projectForRequest($_GET['reopen_project'], 2);
+
+    if (empty($row['project_completed_at']) || !empty($row['project_archived_at'])) {
+        flashAlert("Project <strong>" . escapeHtml(projectReference($row)) . "</strong> isn't completed" . (!empty($row['project_archived_at']) ? ' - it is archived, restore it first' : ''), 'error');
+        redirect();
+    }
+
+    projectReopen($row);
+
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> reopened");
 
     redirect();
 
@@ -158,26 +162,13 @@ if (isset($_GET['archive_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_GET['archive_project'], 2);
 
-    $project_id = intval($_GET['archive_project']);
+    $undo = undoArchiveBefore('project', $row['project_id']); // for Undo on the message
+    projectArchive($row);
 
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = escapeSql($row['project_name']);
-    $client_id = intval($row['project_client_id']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
-    }
-
-    mysqli_query($mysqli, "UPDATE projects SET project_archived_at = NOW() WHERE project_id = $project_id");
-
-    logAudit("Project", "Archive", "$session_name archived project $project_name", $client_id, $project_id);
-
-    flashAlert("Project <strong>$project_name</strong> archived", 'error');
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> archived", 'error');
+    undoOfferArchive($undo);
 
     redirect();
 
@@ -187,26 +178,11 @@ if (isset($_GET['restore_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_GET['restore_project'], 2);
 
-    $project_id = intval($_GET['restore_project']);
+    projectRestore($row);
 
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = escapeSql($row['project_name']);
-    $client_id = escapeSql($row['project_client_id']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
-    }
-
-    mysqli_query($mysqli, "UPDATE projects SET project_archived_at = NULL WHERE project_id = $project_id");
-
-    logAudit("Project", "Restore", "$session_name restored project $project_name", $client_id, $project_id);
-
-    flashAlert("Project <strong>$project_name</strong> restored");
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> restored");
 
     redirect();
 
@@ -216,119 +192,353 @@ if (isset($_GET['delete_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 3);
+    $row = projectForRequest($_GET['delete_project'], 3);
 
-    $project_id = intval($_GET['delete_project']);
+    projectDelete($row);
 
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = escapeSql($row['project_name']);
-    $client_id = intval($row['project_client_id']);
+    flashAlert("Project <strong>" . escapeHtml(projectReference($row) . ' - ' . $row['project_name']) . "</strong> deleted - its tickets stay", 'error');
 
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
+    // From its own page, back to the list - the page is gone
+    $referer = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+    if (preg_match('#/project\.php#', $referer)) {
+        redirect(projectBackUrl(strpos($referer, 'client_id=') !== false ? $row['project_client_id'] : 0));
     }
-
-    mysqli_query($mysqli, "DELETE FROM projects WHERE project_id = $project_id");
-
-    logAudit("Project", "Delete", "$session_name deleted project $project_name", $client_id, $project_id);
-
-    flashAlert("Project <strong>$project_name</strong> Deleted", 'error');
-
     redirect();
 
 }
 
-if (isset($_POST['link_ticket_to_project'])) {
+/** Tickets off a project - from its page, ticked. Only ones on this project, and the agent may reach. */
+if (isset($_POST['remove_tickets_from_project'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_POST['project_id'] ?? 0, 2);
+    $project_id = intval($row['project_id']);
 
-    $project_id = intval($_POST['project_id']);
-
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $client_id = intval($row['project_client_id']);
-    $project_name = escapeSql($row['project_name']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
-    }
-
-    // Add Tickets
-    if (isset($_POST['tickets'])) {
-
-        // Get Selected Count
-        $count = count($_POST['tickets']);
-
-        foreach ($_POST['tickets'] as $ticket) {
-            $ticket_id = intval($ticket);
-
-            // Get Ticket Info
-            $sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_subject FROM tickets WHERE ticket_id = $ticket_id");
-            $row = mysqli_fetch_assoc($sql);
-            $ticket_prefix = escapeSql($row['ticket_prefix']);
-            $ticket_number = intval($row['ticket_number']);
-            $ticket_subject = escapeSql($row['ticket_subject']);
-
-            mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
-
-            logAudit("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $project_id);
-
+    $removed = 0;
+    foreach (ticketsForBulk(2) as $ticket) {
+        if (intval($ticket['ticket_project_id']) !== $project_id) {
+            continue;
         }
-
-        logAudit("Project", "Bulk Edit", "$session_name added $count ticket(s) to project $project_name", $client_id, $project_id);
-
-        flashAlert("<strong>$count</strong> Ticket(s) added to <strong>$project_name</strong>");
+        projectRemoveTicket($ticket);
+        $removed++;
     }
+
+    if ($removed) {
+        logAudit("Project", "Edit", "$session_name took $removed ticket" . ($removed === 1 ? '' : 's') . " out of project " . escapeSql(projectReference($row) . ' - ' . $row['project_name']), intval($row['project_client_id']), $project_id);
+    }
+
+    flashAlert("<strong>$removed</strong> ticket" . ($removed === 1 ? '' : 's') . " taken out of <strong>" . escapeHtml($row['project_name']) . "</strong>", 'error');
 
     redirect();
 
 }
 
-if (isset($_POST['link_closed_ticket_to_project'])) {
+/** A project template's tickets onto a project that already exists. */
+if (isset($_POST['apply_project_template'])) {
 
     validateCSRFToken();
 
-    enforceUserPermission('module_support', 2);
+    $row = projectForRequest($_POST['project_id'] ?? 0, 2);
 
-    $project_id = intval($_POST['project_id']);
-    $ticket_number = intval($_POST['ticket_number']);
-
-    // Get Project Name and Client ID for logging
-    $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $client_id = intval($row['project_client_id']);
-    $project_name = escapeSql($row['project_name']);
-
-    // Don't Enforce Client Access if Project doesn't have an assigned client
-    if ($client_id) {
-        enforceClientAccess();
-    }
-
-    // Get ticket details
-    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets WHERE ticket_number = $ticket_number");
-    if (mysqli_num_rows($sql) == 0) {
-        flashAlert("Cannot merge into that ticket.", 'error');
+    if (!projectIsOpen($row)) {
+        flashAlert("Project <strong>" . escapeHtml(projectReference($row)) . "</strong> isn't open", 'error');
         redirect();
     }
-    $row = mysqli_fetch_assoc($sql);
-    $ticket_id = intval($row['ticket_id']);
-    $ticket_prefix = escapeSql($row['ticket_prefix']);
-    $ticket_number = intval($row['ticket_number']);
-    $ticket_subject = escapeSql($row['ticket_subject']);
-    $ticket_updated = escapeSql($row['ticket_updated_at']); // So we don't mess with the last response
 
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id, ticket_updated_at = '$ticket_updated' WHERE ticket_id = $ticket_id");
+    $project_template_id = intval($_POST['project_template_id'] ?? 0);
+    if (!mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM project_templates WHERE project_template_id = $project_template_id AND project_template_archived_at IS NULL"))) {
+        flashAlert('Pick a project template', 'error');
+        redirect();
+    }
 
-    logAudit("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $project_id);
+    $raised = projectApplyTemplate($row, $project_template_id, intval($_POST['assign_to_manager'] ?? 0) ? $row['project_manager'] : 0);
 
-    flashAlert("Ticket added to <strong>$project_name</strong>");
+    logAudit("Project", "Edit", "$session_name added $raised ticket" . ($raised === 1 ? '' : 's') . " from a template to project " . escapeSql(projectReference($row) . ' - ' . $row['project_name']), intval($row['project_client_id']), intval($row['project_id']));
+
+    flashAlert("<strong>$raised</strong> ticket" . ($raised === 1 ? '' : 's') . " added from the template");
+
+    redirect();
+
+}
+
+/*
+ * ---------- bulk, from the projects list ----------
+ */
+
+if (isset($_POST['bulk_complete_projects'])) {
+
+    validateCSRFToken();
+
+    $done = 0;
+    $refused = [];
+    foreach (projectsForBulk(2) as $row) {
+        if (!projectIsOpen($row)) {
+            continue;
+        }
+        $why_not = projectComplete($row);
+        if ($why_not === '') {
+            $done++;
+        } else {
+            $refused[] = escapeHtml(projectReference($row));
+        }
+    }
+
+    flashAlert("<strong>$done</strong> project" . ($done === 1 ? '' : 's') . " completed"
+        . ($refused ? ". Still open tickets on " . implode(', ', $refused) . " - left as they were" : ''), $refused && !$done ? 'error' : 'success');
+
+    redirect();
+
+}
+
+if (isset($_POST['bulk_reopen_projects'])) {
+
+    validateCSRFToken();
+
+    $done = 0;
+    foreach (projectsForBulk(2) as $row) {
+        if (empty($row['project_completed_at']) || !empty($row['project_archived_at'])) {
+            continue;
+        }
+        projectReopen($row);
+        $done++;
+    }
+
+    flashAlert("<strong>$done</strong> project" . ($done === 1 ? '' : 's') . " reopened");
+
+    redirect();
+
+}
+
+if (isset($_POST['bulk_archive_projects'])) {
+
+    validateCSRFToken();
+
+    $done = 0;
+    $undo = undoArchiveBefore('project', $_POST['project_ids'] ?? []); // for Undo on the message
+    foreach (projectsForBulk(2) as $row) {
+        if (!empty($row['project_archived_at'])) {
+            continue;
+        }
+        projectArchive($row);
+        $done++;
+    }
+
+    flashAlert("<strong>$done</strong> project" . ($done === 1 ? '' : 's') . " archived", 'error');
+    undoOfferArchive($undo);
+
+    redirect();
+
+}
+
+if (isset($_POST['bulk_restore_projects'])) {
+
+    validateCSRFToken();
+
+    $done = 0;
+    foreach (projectsForBulk(2) as $row) {
+        if (empty($row['project_archived_at'])) {
+            continue;
+        }
+        projectRestore($row);
+        $done++;
+    }
+
+    flashAlert("<strong>$done</strong> project" . ($done === 1 ? '' : 's') . " restored");
+
+    redirect();
+
+}
+
+if (isset($_POST['bulk_delete_projects'])) {
+
+    validateCSRFToken();
+
+    $done = 0;
+    foreach (projectsForBulk(3) as $row) {
+        projectDelete($row);
+        $done++;
+    }
+
+    flashAlert("<strong>$done</strong> project" . ($done === 1 ? '' : 's') . " deleted - their tickets stay", 'error');
+
+    redirect();
+
+}
+
+if (isset($_POST['bulk_edit_projects'])) {
+
+    validateCSRFToken();
+
+    // Each field only when one was picked - "No change" leaves it as it is (functions/bulk_edit.php)
+    $set_manager = bulkEditPicked('project_manager');
+    $manager_id = $set_manager ? ticketAgentId($_POST['project_manager']) : 0;
+    if ($set_manager && intval($_POST['project_manager']) && !$manager_id) {
+        flashAlert('Pick an active agent', 'error');
+        redirect();
+    }
+    $manager_name = $manager_id ? escapeSql((string) getFieldById('users', $manager_id, 'user_name')) : 'No One';
+    $due_input = bulkEditText('due_date', 10);
+    $due = $due_input === null ? null : projectDateSql($due_input);
+    if ($due_input !== null && $due_input !== '' && $due === 'NULL') {
+        flashAlert('Pick the due date', 'error');
+        redirect();
+    }
+    if (!$set_manager && $due === null) {
+        flashAlert('Nothing picked to change', 'warning');
+        redirect();
+    }
+
+    $columns = array_keys(array_filter(['project_manager' => $set_manager, 'project_due' => $due !== null]));
+    $undo = undoSnapshot('projects', 'project_id', $_POST['project_ids'] ?? [], $columns, 'project_client_id'); // for Undo on the message
+
+    $done = 0;
+    $skipped = 0;
+    foreach (projectsForBulk(2) as $row) {
+        if (!projectIsOpen($row)) {
+            continue;
+        }
+        $project_id = intval($row['project_id']);
+        $reference = escapeSql(projectReference($row) . ' - ' . $row['project_name']);
+        $sets = [];
+        if ($set_manager && intval($row['project_manager']) !== $manager_id) {
+            $sets[] = "project_manager = $manager_id";
+            projectNotifyManager($row, $manager_id);
+            logAudit("Project", "Edit", "$session_name set the manager of project $reference to $manager_name", intval($row['project_client_id']), $project_id);
+        }
+        if ($due !== null) {
+            // Not before it starts
+            if ($due !== 'NULL' && !empty($row['project_start']) && trim($due, "'") < $row['project_start']) {
+                $skipped++;
+            } else {
+                $sets[] = "project_due = $due";
+                logAudit("Project", "Edit", "$session_name set the due date of project $reference to " . ($due === 'NULL' ? 'none' : formatDate(trim($due, "'"))), intval($row['project_client_id']), $project_id);
+            }
+        }
+        if (!$sets) {
+            continue;
+        }
+        mysqli_query($mysqli, "UPDATE projects SET " . implode(', ', $sets) . " WHERE project_id = $project_id");
+        $done++;
+    }
+
+    $parts = [];
+    if ($set_manager) {
+        $parts[] = $manager_id ? 'manager <strong>' . escapeHtml(stripslashes($manager_name)) . '</strong>' : '<strong>no manager</strong>';
+    }
+    if ($due !== null) {
+        $parts[] = 'due date ' . ($due === 'NULL' ? '<strong>cleared</strong>' : '<strong>' . escapeHtml(date('M j, Y', strtotime(trim($due, "'")))) . '</strong>');
+    }
+
+    bulkEditFlash($done, 'project', 'projects', $parts, $skipped ? ["<strong>$skipped</strong> kept " . ($skipped === 1 ? 'its' : 'their') . ' due date - ' . ($skipped === 1 ? 'it starts' : 'they start') . ' after it'] : []);
+    undoOfferChanges($undo, "Put back on <strong>{n}</strong> project{s}", 'module_support');
+
+    redirect();
+
+}
+
+/*
+ * Export - the projects list's filters and view, as CSV or PDF, with each
+ * project's progress and hours.
+ */
+if (isExportRequest('export_projects')) {
+
+    validateCSRFToken();
+
+    enforceUserPermission('module_support');
+
+    $format = resolveExportFormat($_POST['export_projects']);
+    $filter_summary = [];
+
+    $client_id = intval($_POST['client_id'] ?? 0);
+    $where = [clientScopeSql('project_client_id')];
+    if ($client_id) {
+        enforceClientAccess();
+        $where[] = "AND project_client_id = $client_id";
+        $file_name_prepend = getFieldById('clients', $client_id, 'client_name') . '-';
+        $filter_summary['Client'] = getFieldById('clients', $client_id, 'client_name');
+    } else {
+        $file_name_prepend = "$session_company_name-";
+        $client_filter = (string) ($_POST['client'] ?? '');
+        if ($client_filter === 'internal') {
+            $where[] = 'AND project_client_id = 0';
+            $filter_summary['Client'] = 'Internal';
+        } elseif (intval($client_filter)) {
+            $where[] = 'AND project_client_id = ' . intval($client_filter);
+            $filter_summary['Client'] = exportClientName($client_filter);
+        }
+    }
+
+    $views = projectViews();
+    $show = (string) ($_POST['show'] ?? '');
+    if (!isset($views[$show])) {
+        $show = '';
+    }
+    if ($views[$show]['where'] !== '') {
+        $where[] = 'AND ' . $views[$show]['where'];
+    }
+    $filter_summary['Showing'] = $views[$show]['label'];
+
+    $manager = (string) ($_POST['manager'] ?? '');
+    if ($manager === 'none') {
+        $where[] = 'AND project_manager = 0';
+        $filter_summary['Manager'] = 'None';
+    } elseif (intval($manager)) {
+        $where[] = 'AND project_manager = ' . intval($manager);
+        $filter_summary['Manager'] = getFieldById('users', intval($manager), 'user_name');
+    }
+
+    $q = escapeSql($_POST['q'] ?? '');
+    if ($q !== '') {
+        $filter_summary['Search'] = $_POST['q'];
+    }
+
+    $sql = mysqli_query($mysqli, "SELECT projects.*, client_name, user_name, contact_name
+        FROM projects
+        LEFT JOIN clients ON client_id = project_client_id
+        LEFT JOIN users ON user_id = project_manager
+        LEFT JOIN contacts ON contact_id = project_contact_id AND project_contact_id > 0
+        WHERE (CONCAT(project_prefix, project_number) LIKE '%$q%' OR project_name LIKE '%$q%' OR project_description LIKE '%$q%'
+            OR client_name LIKE '%$q%' OR user_name LIKE '%$q%' OR contact_name LIKE '%$q%')
+        " . implode(' ', $where) . "
+        ORDER BY project_client_id = 0, client_name ASC, project_due IS NULL, project_due ASC, project_name ASC");
+
+    $rows = [];
+    while ($row = mysqli_fetch_assoc($sql)) {
+        $rows[intval($row['project_id'])] = $row;
+    }
+    $num_rows = count($rows);
+
+    if ($num_rows > 0) {
+
+        guardExportPdfRowCount($format, $num_rows);
+
+        $stats = projectStats(array_keys($rows));
+        $export = beginExport('projects', $format, $file_name_prepend . 'Projects', 'Projects', summarizeExportFilters($filter_summary));
+
+        foreach ($rows as $project_id => $row) {
+            $s = $stats[$project_id];
+            $row['project_reference'] = projectReference($row);
+            $row['client_name'] = intval($row['project_client_id']) ? $row['client_name'] : 'Internal';
+            $row['project_state'] = ucfirst(projectState($row));
+            $row['project_completed'] = $row['project_completed_at'] ? substr($row['project_completed_at'], 0, 10) : '';
+            $row['tickets_done'] = $s['done'];
+            $row['tickets_total'] = $s['tickets'];
+            $row['tasks_done'] = $s['tasks_done'];
+            $row['tasks_total'] = $s['tasks'];
+            $row['hours_logged'] = round($s['seconds'] / 3600, 2);
+            $row['hours_unbilled'] = round($s['unbilled_seconds'] / 3600, 2);
+            addExportRow($export, $row);
+        }
+
+        finishExport($export);
+
+        logAudit("Project", "Export", "$session_name exported $num_rows project(s) to a " . strtoupper($format) . " file", $client_id);
+
+        exit;
+    }
+
+    flashAlert('No projects match - nothing to export', 'error');
 
     redirect();
 

@@ -2,6 +2,10 @@
 define('number_regex', '/[^0-9]/');
 
 // Variable assignment from POST (or: blank/from DB is updating)
+
+// create.php has no row to fall back on
+$contact_row = $contact_row ?? null;
+
 if (isset($_POST['contact_name'])) {
     $name = escapeSql($_POST['contact_name']);
 } elseif ($contact_row) {
@@ -34,13 +38,35 @@ if (isset($_POST['contact_email'])) {
     $email = '';
 }
 
-if (isset($_POST['contact_phone'])) {
-    $phone = preg_replace(number_regex, '', $_POST['contact_phone']);
-} elseif ($contact_row) {
-    $phone = mysqli_real_escape_string($mysqli, $contact_row['contact_phone']);
-} else {
-    $phone = '';
+// The alternate email - an address, not the same as the email (functions/contact.php); kept as it was when not posted
+$email_alt_sql = '';
+if (contactEmailAltReady() && isset($_POST['contact_email_alt'])) {
+    $email_alt_sql = ", contact_email_alt = '" . escapeSql(contactEmailAltClean($_POST['contact_email_alt'], stripslashes($email))) . "'";
 }
+
+// Phone and mobile, each with its dial code - contact_phone_country_code and
+// contact_mobile_country_code (353 for Ireland), or the one a number sent as
+// +353 87 000 0001 or 00353 87 000 0001 starts with (importPhone()). A number
+// with neither keeps the dial code it had - none, for a new contact.
+$contact_number = function ($field) use ($contact_row) {
+    if (isset($_POST["contact_$field"])) {
+        [$found, $number] = importPhone((string) $_POST["contact_$field"]);
+        $number = preg_replace(number_regex, '', $number);
+    } else {
+        $found = '';
+        $number = (string) ($contact_row["contact_$field"] ?? '');
+    }
+    if (isset($_POST["contact_{$field}_country_code"])) {
+        $code = preg_replace('/\D/', '', (string) $_POST["contact_{$field}_country_code"]);
+    } elseif ($found !== '') {
+        $code = $found;
+    } else {
+        $code = (string) ($contact_row["contact_{$field}_country_code"] ?? '');
+    }
+    return [escapeSql(mb_substr($number, 0, 200)), escapeSql(substr($code, 0, 10))];
+};
+
+[$phone, $phone_country_code] = $contact_number('phone');
 
 if (isset($_POST['contact_extension'])) {
     $extension = preg_replace(number_regex, '', $_POST['contact_extension']);
@@ -50,13 +76,7 @@ if (isset($_POST['contact_extension'])) {
     $extension = '';
 }
 
-if (isset($_POST['contact_mobile'])) {
-    $mobile = preg_replace(number_regex, '', $_POST['contact_mobile']);
-} elseif ($contact_row) {
-    $mobile = mysqli_real_escape_string($mysqli, $contact_row['contact_mobile']);
-} else {
-    $mobile = '';
-}
+[$mobile, $mobile_country_code] = $contact_number('mobile');
 
 if (isset($_POST['contact_notes'])) {
     $notes = escapeSql($_POST['contact_notes']);
@@ -98,10 +118,8 @@ if (isset($_POST['contact_technical'])) {
     $technical = '0';
 }
 
-if (isset($_POST['contact_location_id'])) {
-    $location_id = intval($_POST['contact_location_id']);
-} elseif ($contact_row) {
-    $location_id = $contact_row['contact_location_id'];
-} else {
-    $location_id = '0';
-}
+// Where they work, when sent - an array, or ids separated by commas - is the whole list: create.php
+// and update.php link exactly these (linkSet()), the client's own only. Left out, an update leaves them.
+$location_ids = array_key_exists('contact_location_ids', $_POST)
+    ? array_values(array_filter(array_map('intval', is_array($_POST['contact_location_ids']) ? $_POST['contact_location_ids'] : explode(',', (string) $_POST['contact_location_ids']))))
+    : null;

@@ -50,13 +50,26 @@ document.addEventListener('click', function (e) {
         return;
     }
 
+    // Only ever our own pages: what comes back is put in the page and its scripts run, so a link in
+    // an email or a document that carries this class must not fetch - and run - another site's
+    let sameOrigin = false;
+    try {
+        sameOrigin = new URL(modalUrl, window.location.href).origin === window.location.origin;
+    } catch (err) {
+        sameOrigin = false;
+    }
+    if (!sameOrigin) {
+        console.warn('ajax-modal: refused a URL on another site:', modalUrl);
+        return;
+    }
+
     const host = document.querySelector('.app-main') || document.body;
 
     // Show loading spinner while fetching content
     const spinner = document.createElement('div');
     spinner.id = 'modal-loading-spinner';
     spinner.className = 'text-center p-5';
-    spinner.innerHTML = '<i class="fas fa-spinner fa-spin fa-2x text-muted"></i>';
+    spinner.innerHTML = '<i class="fas fa-spinner fa-spin fa-2x text-body-secondary"></i>';
     host.appendChild(spinner);
 
     function clearSpinner() {
@@ -66,10 +79,13 @@ document.addEventListener('click', function (e) {
         }
     }
 
+    // A bulk window's ticked rows (js/bulk_actions.js) are posted - too many for its address
+    const ticked = trigger.dataset.modalPost || '';
     fetch(modalUrl, {
-        method: 'GET',
+        method: ticked ? 'POST' : 'GET',
         headers: { 'Accept': 'application/json' },
-        credentials: 'same-origin'
+        credentials: 'same-origin',
+        body: ticked ? new URLSearchParams(ticked) : undefined
     })
         .then(function (res) {
             if (!res.ok) {
@@ -80,17 +96,33 @@ document.addEventListener('click', function (e) {
         .then(function (response) {
             clearSpinner();
 
+            // A window that can't open says why in a window like the rest - a title (Not Available
+            // unless it sends its own, as Switched Off and Not for Your Role do), the reason, and Close
+            let size = modalSize;
             if (response.error) {
-                alert(response.error);
-                return;
+                const plain = document.createElement('textarea');
+                plain.innerHTML = response.error;    // what was sent escaped reads as it was meant
+                const text = function (value) {
+                    const holder = document.createElement('div');
+                    holder.textContent = value;
+                    return holder.innerHTML;
+                };
+                response = {content:
+                    '<div class="modal-header bg-dark"><h5 class="modal-title"><i class="fas fa-fw ' + text(response.icon || 'fa-info-circle') + ' me-2"></i>' + text(response.title || 'Not Available') + '</h5>' +
+                    '<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button></div>' +
+                    '<div class="modal-body"><p class="mb-0">' + text(plain.value) + '</p></div>' +
+                    '<div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal"><i class="fas fa-times me-2"></i>Close</button></div>'};
+                size = 'md';
             }
 
             const wrapper = document.createElement('div');
             wrapper.className = 'modal fade';
             wrapper.id = modalId;
             wrapper.tabIndex = -1;
+            // What it was opened with, so it can load again in place (js/link_picker.js)
+            wrapper.dataset.modalUrl = modalUrl;
             wrapper.innerHTML =
-                '<div class="modal-dialog modal-' + modalSize + '">' +
+                '<div class="modal-dialog modal-' + size + '">' +
                     '<div class="modal-content border-dark">' +
                         response.content +
                     '</div>' +
@@ -129,7 +161,11 @@ document.addEventListener('click', function (e) {
         })
         .catch(function (error) {
             clearSpinner();
-            alert('Error loading modal content. Please try again.');
+            if (typeof itflowToast === 'function') {
+                itflowToast('That window could not be opened - try again', 'error');
+            } else {
+                alert('That window could not be opened - try again.');
+            }
             console.error('Modal AJAX Error:', error);
         });
 });
